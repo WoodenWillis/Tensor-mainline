@@ -655,6 +655,38 @@
 		status = "disabled";
 	};
 
+	pcie_0: pcie@12100000 {
+		compatible = "google,zumapro-pcie";
+		reg = <0x0 0x12400000 0x381000>,
+		      <0x0 0x12100000 0x2000>,
+		      <0x0 0x12110000 0x5000>,
+		      <0x0 0x12130000 0xd000>,
+		      <0x0 0x12140000 0x3000>,
+		      <0x0 0x12120000 0x5000>,
+		      <0x0 0x40ffe000 0x2000>;
+		reg-names = "dbi", "elbi", "soc", "udbg", "phy", "pcs", "config";
+		#address-cells = <3>;
+		#size-cells = <2>;
+		device_type = "pci";
+		num-lanes = <2>;
+		bus-range = <0x00 0xff>;
+		ranges = <0x82000000 0x0 0x40000000 0x0 0x40000000 0x0 0xff0000>;
+		interrupts = <GIC_SPI 414 IRQ_TYPE_LEVEL_HIGH 0>;
+		interrupt-names = "msi";
+		clocks = <&cmu_hsi1 CLK_GOUT_HSI1_PCIE_PHY_REFCLK>,
+			 <&cmu_hsi1 CLK_GOUT_HSI1_PCIE_DBI_ACLK>,
+			 <&cmu_hsi1 CLK_GOUT_HSI1_PCIE_MSTR_ACLK>,
+			 <&cmu_hsi1 CLK_GOUT_HSI1_PCIE_SLV_ACLK>,
+			 <&cmu_hsi1 CLK_GOUT_HSI1_PCIE_SUB_CTRL_APB>,
+			 <&cmu_hsi1 CLK_GOUT_HSI1_PCIE_PHY_UDBG_APB>,
+			 <&cmu_hsi1 CLK_GOUT_HSI1_PCIE_PIPE_PAL_APB>,
+			 <&cmu_hsi1 CLK_GOUT_HSI1_PCIE_IA>;
+		samsung,pmu-syscon = <&pmu_system_controller>;
+		samsung,pmu-offset = <0x3ec4>;
+		samsung,perst-delay-us = <18000>;
+		status = "disabled";
+	};
+
 	pcie_1: pcie@13120000 {
 		compatible = "google,zumapro-pcie";
 		reg = <0x0 0x13400000 0x381000>,
