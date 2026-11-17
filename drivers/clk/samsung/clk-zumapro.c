@@ -599,6 +599,8 @@ CLK_OF_DECLARE(zumapro_cmu_hsi2, "google,zumapro-cmu-hsi2",
 #define PLL_CON0_MUX_CLKCMU_HSI1_PCIE_USER	0x0610
 #define PLL_CON0_MUX_CLKCMU_HSI1_ALT_USER	0x0620
 #define CLK_CON_MUX_MUX_CLK_HSI1_NOC		0x1000
+#define CLK_CON_DIV_CLK_HSI1_ALT		0x1808
+#define CLK_CON_GAT_GATE_CLK_HSI1_ALT		0x2080
 #define CLK_CON_GAT_GOUT_BLK_HSI1_UID_PCIE_GEN3_0_DBI_ACLK	0x2068
 #define CLK_CON_GAT_GOUT_BLK_HSI1_UID_PCIE_GEN3_0_MSTR_ACLK	0x206c
 #define CLK_CON_GAT_GOUT_BLK_HSI1_UID_PCIE_GEN3_0_SLV_ACLK	0x2070
@@ -614,6 +616,8 @@ static const unsigned long hsi1_clk_regs[] __initconst = {
 	PLL_CON0_MUX_CLKCMU_HSI1_PCIE_USER,
 	PLL_CON0_MUX_CLKCMU_HSI1_ALT_USER,
 	CLK_CON_MUX_MUX_CLK_HSI1_NOC,
+	CLK_CON_DIV_CLK_HSI1_ALT,
+	CLK_CON_GAT_GATE_CLK_HSI1_ALT,
 	CLK_CON_GAT_GOUT_BLK_HSI1_UID_PCIE_GEN3_0_DBI_ACLK,
 	CLK_CON_GAT_GOUT_BLK_HSI1_UID_PCIE_GEN3_0_MSTR_ACLK,
 	CLK_CON_GAT_GOUT_BLK_HSI1_UID_PCIE_GEN3_0_SLV_ACLK,
@@ -627,8 +631,17 @@ static const unsigned long hsi1_clk_regs[] __initconst = {
 
 PNAME(mout_hsi1_noc_user_p) = { "oscclk", "dout_cmu_hsi1_noc" };
 PNAME(mout_hsi1_pcie_user_p) = { "oscclk", "dout_cmu_hsi1_pcie" };
-PNAME(mout_hsi1_alt_user_p) = { "oscclk", "clk_hsi1_alt" };
+PNAME(mout_hsi1_alt_user_p) = { "oscclk", "dout_hsi1_alt" };
 PNAME(mout_hsi1_noc_p) = { "mout_hsi1_noc_user", "mout_hsi1_alt_user" };
+
+static const struct samsung_fixed_rate_clock hsi1_fixed_clks[] __initconst = {
+	FRATE(0, "i_clk_hsi1_alt", NULL, 0, 400000000),
+};
+
+static const struct samsung_div_clock hsi1_div_clks[] __initconst = {
+	DIV(CLK_DOUT_HSI1_ALT, "dout_hsi1_alt", "gout_hsi1_alt",
+	    CLK_CON_DIV_CLK_HSI1_ALT, 0, 4),
+};
 
 static const struct samsung_mux_clock hsi1_mux_clks[] __initconst = {
 	MUX(CLK_MOUT_HSI1_NOC_USER, "mout_hsi1_noc_user", mout_hsi1_noc_user_p,
@@ -642,6 +655,8 @@ static const struct samsung_mux_clock hsi1_mux_clks[] __initconst = {
 };
 
 static const struct samsung_gate_clock hsi1_gate_clks[] __initconst = {
+	GATE(CLK_GOUT_HSI1_ALT, "gout_hsi1_alt", "i_clk_hsi1_alt",
+	     CLK_CON_GAT_GATE_CLK_HSI1_ALT, 21, CLK_IS_CRITICAL, 0),
 	GATE(CLK_GOUT_HSI1_SYSREG_HSI1_PCLK, "gout_hsi1_sysreg_hsi1_pclk",
 	     "mout_hsi1_noc",
 	     CLK_CON_GAT_GOUT_BLK_HSI1_UID_SYSREG_HSI1_IPCLKPORT_PCLK, 21, 0, 0),
@@ -672,6 +687,10 @@ static const struct samsung_gate_clock hsi1_gate_clks[] __initconst = {
 };
 
 static const struct samsung_cmu_info hsi1_cmu_info __initconst = {
+	.fixed_clks		= hsi1_fixed_clks,
+	.nr_fixed_clks		= ARRAY_SIZE(hsi1_fixed_clks),
+	.div_clks		= hsi1_div_clks,
+	.nr_div_clks		= ARRAY_SIZE(hsi1_div_clks),
 	.mux_clks		= hsi1_mux_clks,
 	.nr_mux_clks		= ARRAY_SIZE(hsi1_mux_clks),
 	.gate_clks		= hsi1_gate_clks,
