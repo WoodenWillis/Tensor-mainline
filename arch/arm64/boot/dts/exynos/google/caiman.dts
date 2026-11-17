@@ -290,6 +290,11 @@
 	};
 };
 
+&pcie_0 {
+	reset-gpios = <&gph0 0 GPIO_ACTIVE_HIGH>;
+	status = "okay";
+};
+
 &pcie_1 {
 	reset-gpios = <&gph3 0 GPIO_ACTIVE_HIGH>;
 	wlan-reg-on-gpios = <&gph3 4 GPIO_ACTIVE_HIGH>;
