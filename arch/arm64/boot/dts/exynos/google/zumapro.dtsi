@@ -535,6 +535,16 @@
 		clocks = <&cmu_hsi0 CLK_GOUT_HSI0_SYSREG_HSI0_PCLK>;
 	};
 
+	cmu_hsi1: clock-controller@12000000 {
+		compatible = "google,zumapro-cmu-hsi1";
+		reg = <0x0 0x12000000 0x8000>;
+		#clock-cells = <1>;
+		clocks = <&ext_24_5m>,
+			 <&cmu_top CLK_DOUT_CMU_HSI1_NOC>,
+			 <&cmu_top CLK_DOUT_CMU_HSI1_PCIE>;
+		clock-names = "oscclk", "noc", "pcie";
+	};
+
 	cmu_hsi2: clock-controller@13000000 {
 		compatible = "google,zumapro-cmu-hsi2";
 		reg = <0x0 0x13000000 0x8000>;
