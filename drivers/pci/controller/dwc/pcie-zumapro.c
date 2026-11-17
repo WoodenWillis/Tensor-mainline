@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
- * PCIe root complex driver for Google Tensor G4 (zumapro), HSI2 channel.
+ * PCIe root complex driver for Google Tensor G4 (zumapro).
  *
  * Copyright 2026 Will
  */
@@ -62,10 +62,19 @@
 #define   EXTPLL_RESETB			BIT(1)
 #define PCIE_UDBG_EXTPLL_LOCK		0xc734
 #define   EXTPLL_LOCK_BIT		2
+#define PCIE_UDBG_EXTPLL_2L_LOCK	0xc704
+#define   EXTPLL_2L_LOCK_BIT		3
+#define PCIE_UDBG_EXTPLL_2L_CTRL	0xc710
+#define   EXTPLL_2L_INIT		BIT(1)
+#define   EXTPLL_2L_L2_CLK_GATE		(0x3 << 8)
 #define PCIE_UDBG_HSI2_CLK_CTRL		0xc800
 #define   UDBG_HSI2_CLK_CTRL_VAL	0x421
+#define   UDBG_HSI1_CLK_CTRL_MASK	(0x3 << 5)
 
 #define PCIE_PHY_CLK_GATE		0x032c
+#define PCIE_PHY_PLL_LOCK_SIG		0x0600
+#define   PLL_LOCK_SIG_MASK		(0x3 << 4)
+#define PCIE_PHY_LANE_STRIDE		0x1000
 #define PCIE_PHY_PLL_LOCK		0x0a80
 #define PCIE_PHY_CDR_LOCK		0x15c0
 #define   CDR_LOCK_BIT			4
@@ -75,6 +84,8 @@
 #define PCIE_PHY_CONTROL_MASK		0x1
 #define PCIE_PHY_BYPASS			0x1
 
+#define PCIE_PCS_PLL_BIAS_CTRL		0x150
+#define   PCS_PLL_BIAS_ALWAYS_ON	0x300d5
 #define PCIE_PCS_PM_POWER_STATE		0x188
 
 #define LINK_WAIT_US			10
@@ -110,24 +121,148 @@ static bool zumapro_pcie_poll_bit(void __iomem *base, u32 reg, int bit)
 				   LINK_WAIT_US, LINK_WAIT_US * LINK_WAIT_CNT);
 }
 
+struct zumapro_pcie_reg {
+	u32 offset;
+	u32 val;
+};
+
+static const struct zumapro_pcie_reg zumapro_pcie_lane_regs[] = {
+	{ 0x1140, 0x04 },
+	{ 0x1144, 0x04 },
+	{ 0x1148, 0x04 },
+	{ 0x114c, 0x02 },
+	{ 0x1150, 0x00 },
+	{ 0x1154, 0x00 },
+	{ 0x1158, 0x00 },
+	{ 0x115c, 0x00 },
+	{ 0x12cc, 0x1c },
+	{ 0x12dc, 0x6c },
+	{ 0x130c, 0x29 },
+	{ 0x13b4, 0x2f },
+	{ 0x1a64, 0x05 },
+	{ 0x1a68, 0x05 },
+	{ 0x1a84, 0x05 },
+	{ 0x1a88, 0x05 },
+	{ 0x1a98, 0x00 },
+	{ 0x1a9c, 0x00 },
+	{ 0x1aa8, 0x07 },
+	{ 0x1ab8, 0x00 },
+	{ 0x1abc, 0x00 },
+	{ 0x1af8, 0x90 },
+	{ 0x1b34, 0x03 },
+	{ 0x1bb0, 0x03 },
+	{ 0x1bb4, 0x03 },
+	{ 0x1bc0, 0x06 },
+	{ 0x1bc4, 0x06 },
+	{ 0x1be8, 0x01 },
+	{ 0x1bf8, 0x04 },
+	{ 0x1c98, 0x00 },
+	{ 0x1ca4, 0x81 },
+};
+
+static bool zumapro_pcie_two_lane(struct zumapro_pcie *zp)
+{
+	return zp->pci.num_lanes == 2;
+}
+
+static void __iomem *zumapro_pcie_last_lane(struct zumapro_pcie *zp)
+{
+	return zp->phy + (zp->pci.num_lanes - 1) * PCIE_PHY_LANE_STRIDE;
+}
+
+static void zumapro_pcie_phy_lanes(struct zumapro_pcie *zp)
+{
+	const struct zumapro_pcie_reg *r;
+	void __iomem *lane;
+	u32 i, j;
+
+	for (i = 0; i < zp->pci.num_lanes; i++) {
+		lane = zp->phy + i * PCIE_PHY_LANE_STRIDE;
+		for (j = 0; j < ARRAY_SIZE(zumapro_pcie_lane_regs); j++) {
+			r = &zumapro_pcie_lane_regs[j];
+			writel(r->val, lane + r->offset);
+		}
+	}
+}
+
+static bool zumapro_pcie_extpll_release_1l(void __iomem *udbg)
+{
+	u32 val;
+
+	val = readl(udbg + PCIE_UDBG_EXTPLL) | EXTPLL_INIT;
+	writel(val, udbg + PCIE_UDBG_EXTPLL);
+	val = readl(udbg + PCIE_UDBG_EXTPLL) & ~EXTPLL_RESETB;
+	writel(val, udbg + PCIE_UDBG_EXTPLL);
+
+	return zumapro_pcie_poll_bit(udbg, PCIE_UDBG_EXTPLL_LOCK, EXTPLL_LOCK_BIT);
+}
+
+static bool zumapro_pcie_extpll_release_2l(void __iomem *udbg)
+{
+	u32 val;
+
+	val = readl(udbg + PCIE_UDBG_EXTPLL_2L_CTRL) & ~EXTPLL_2L_INIT;
+	writel(val, udbg + PCIE_UDBG_EXTPLL_2L_CTRL);
+	val = readl(udbg + PCIE_UDBG_EXTPLL) & ~EXTPLL_RESETB;
+	writel(val, udbg + PCIE_UDBG_EXTPLL);
+
+	return zumapro_pcie_poll_bit(udbg, PCIE_UDBG_EXTPLL_2L_LOCK,
+				     EXTPLL_2L_LOCK_BIT);
+}
+
+static void zumapro_pcie_bcm_wifi_tweaks(struct zumapro_pcie *zp)
+{
+	void __iomem *phy = zp->phy;
+	u32 val;
+
+	writel(0x02, phy + 0x1b20);
+	writel(0x23, phy + 0x1340);
+	writel(0x3c, phy + 0x002c);
+
+	val = readl(phy + 0x1350) | 0x1;
+	writel(val, phy + 0x1350);
+}
+
+static void zumapro_pcie_pcs_config(struct zumapro_pcie *zp)
+{
+	void __iomem *pcs = zp->pcs;
+
+	writel(0x100b0604, pcs + 0x190);
+	writel(0x000700d5, pcs + 0x154);
+	writel(0x16400000, pcs + 0x100);
+	writel(0x08600000, pcs + 0x104);
+	writel(0x18500000, pcs + 0x114);
+	writel(0x60700000, pcs + 0x124);
+	writel(0x00000007, pcs + 0x174);
+	writel(0x00000100, pcs + 0x178);
+
+	if (zumapro_pcie_two_lane(zp)) {
+		writel(0x00000010, pcs + 0x17c);
+		return;
+	}
+
+	writel(0x00000700, pcs + 0x17c);
+	writel(0x01600202, pcs + 0x110);
+}
+
 static void zumapro_pcie_phy_config(struct zumapro_pcie *zp)
 {
 	void __iomem *elbi = zp->pci.elbi_base;
 	void __iomem *soc = zp->soc;
 	void __iomem *udbg = zp->udbg;
 	void __iomem *phy = zp->phy;
-	void __iomem *pcs = zp->pcs;
+	void __iomem *lane = zumapro_pcie_last_lane(zp);
 	struct device *dev = zp->pci.dev;
+	bool two_lane = zumapro_pcie_two_lane(zp);
 	bool extpll, pll, cdr, oc;
 	u32 val;
 
 	writel(0x3, phy + PCIE_PHY_CLK_GATE);
 
-	val = readl(udbg + PCIE_UDBG_EXTPLL) | EXTPLL_INIT;
-	writel(val, udbg + PCIE_UDBG_EXTPLL);
-	val = readl(udbg + PCIE_UDBG_EXTPLL) & ~EXTPLL_RESETB;
-	writel(val, udbg + PCIE_UDBG_EXTPLL);
-	extpll = zumapro_pcie_poll_bit(udbg, PCIE_UDBG_EXTPLL_LOCK, EXTPLL_LOCK_BIT);
+	if (two_lane)
+		extpll = zumapro_pcie_extpll_release_2l(udbg);
+	else
+		extpll = zumapro_pcie_extpll_release_1l(udbg);
 
 	val = readl(soc + PCIE_SOC_CTRL) & ~SOC_CTRL_PHY_CLK_TCXO;
 	writel(val, soc + PCIE_SOC_CTRL);
@@ -154,6 +289,8 @@ static void zumapro_pcie_phy_config(struct zumapro_pcie *zp)
 	writel(0x88, phy + 0x0000);
 	writel(0x66, phy + 0x001c);
 	writel(0x00, phy + 0x01f4);
+	if (two_lane)
+		writel(0x81, phy + 0x0510);
 	writel(0x59, phy + 0x0514);
 	writel(0x11, phy + 0x051c);
 	writel(0x0e, phy + 0x062c);
@@ -196,72 +333,75 @@ static void zumapro_pcie_phy_config(struct zumapro_pcie *zp)
 	writel(0x0f, phy + 0x0630);
 	writel(0x53, phy + 0x06d0);
 
-	writel(0x04, phy + 0x1140);
-	writel(0x04, phy + 0x1144);
-	writel(0x04, phy + 0x1148);
-	writel(0x02, phy + 0x114c);
-	writel(0x00, phy + 0x1150);
-	writel(0x00, phy + 0x1154);
-	writel(0x00, phy + 0x1158);
-	writel(0x00, phy + 0x115c);
-	writel(0x1c, phy + 0x12cc);
-	writel(0x6c, phy + 0x12dc);
-	writel(0x29, phy + 0x130c);
-	writel(0x2f, phy + 0x13b4);
-	writel(0x05, phy + 0x1a64);
-	writel(0x05, phy + 0x1a68);
-	writel(0x05, phy + 0x1a84);
-	writel(0x05, phy + 0x1a88);
-	writel(0x00, phy + 0x1a98);
-	writel(0x00, phy + 0x1a9c);
-	writel(0x07, phy + 0x1aa8);
-	writel(0x00, phy + 0x1ab8);
-	writel(0x00, phy + 0x1abc);
-	writel(0x90, phy + 0x1af8);
-	writel(0x03, phy + 0x1b34);
-	writel(0x03, phy + 0x1bb0);
-	writel(0x03, phy + 0x1bb4);
-	writel(0x06, phy + 0x1bc0);
-	writel(0x06, phy + 0x1bc4);
-	writel(0x01, phy + 0x1be8);
-	writel(0x04, phy + 0x1bf8);
-	writel(0x00, phy + 0x1c98);
-	writel(0x81, phy + 0x1ca4);
+	zumapro_pcie_phy_lanes(zp);
 
-	writel(0x02, phy + 0x1b20);
-	writel(0x23, phy + 0x1340);
-	writel(0x3c, phy + 0x002c);
+	if (!two_lane)
+		zumapro_pcie_bcm_wifi_tweaks(zp);
 
-	val = readl(phy + 0x1350) | 0x1;
-	writel(val, phy + 0x1350);
-
-	writel(0x100b0604, pcs + 0x190);
-	writel(0x000700d5, pcs + 0x154);
-	writel(0x16400000, pcs + 0x100);
-	writel(0x08600000, pcs + 0x104);
-	writel(0x18500000, pcs + 0x114);
-	writel(0x60700000, pcs + 0x124);
-	writel(0x00000007, pcs + 0x174);
-	writel(0x00000100, pcs + 0x178);
-	writel(0x00000700, pcs + 0x17c);
-	writel(0x01600202, pcs + 0x110);
+	zumapro_pcie_pcs_config(zp);
 
 	writel(0x1, elbi + PCIE_PMA_RST_CTRL1);
 	udelay(10);
 	writel(0x1, elbi + PCIE_PMA_RST_CTRL2);
 	writel(0x1, elbi + PCIE_PMA_RST_CTRL0);
 
-	pll = zumapro_pcie_poll_bit(phy, PCIE_PHY_PLL_LOCK, 0);
-	cdr = zumapro_pcie_poll_bit(phy, PCIE_PHY_CDR_LOCK, CDR_LOCK_BIT);
-	oc = zumapro_pcie_poll_bit(phy, PCIE_PHY_OC_DONE, OC_DONE_BIT);
+	pll = zumapro_pcie_poll_bit(lane, PCIE_PHY_PLL_LOCK, 0);
+	cdr = zumapro_pcie_poll_bit(lane, PCIE_PHY_CDR_LOCK, CDR_LOCK_BIT);
+	oc = zumapro_pcie_poll_bit(lane, PCIE_PHY_OC_DONE, OC_DONE_BIT);
 
 	dev_info(dev, "phy locks: extpll=%d pll=%d cdr=%d oc=%d\n",
 		 extpll, pll, cdr, oc);
 
-	writel(UDBG_HSI2_CLK_CTRL_VAL, udbg + PCIE_UDBG_HSI2_CLK_CTRL);
+	if (two_lane) {
+		val = readl(udbg + PCIE_UDBG_EXTPLL_2L_CTRL) | EXTPLL_2L_L2_CLK_GATE;
+		writel(val, udbg + PCIE_UDBG_EXTPLL_2L_CTRL);
+	} else {
+		writel(UDBG_HSI2_CLK_CTRL_VAL, udbg + PCIE_UDBG_HSI2_CLK_CTRL);
+	}
 
-	writel(0x0, phy + PCIE_PHY_CLK_GATE);
+	writel(0x0, lane + PCIE_PHY_CLK_GATE);
 	writel(0x1, elbi + PCIE_L1_EXIT_OFF);
+}
+
+static void zumapro_pcie_phy_ungate_2l(struct zumapro_pcie *zp)
+{
+	u32 val;
+
+	val = readl(zp->udbg + PCIE_UDBG_HSI2_CLK_CTRL) & ~UDBG_HSI1_CLK_CTRL_MASK;
+	writel(val, zp->udbg + PCIE_UDBG_HSI2_CLK_CTRL);
+
+	writel(0x0, zp->phy + PCIE_PHY_CLK_GATE);
+}
+
+static void zumapro_pcie_phy_pwrdn_clear_2l(struct zumapro_pcie *zp)
+{
+	void __iomem *udbg = zp->udbg;
+	void __iomem *phy = zp->phy;
+	u32 val;
+
+	val = readl(udbg + PCIE_UDBG_EXTPLL) & ~EXTPLL_RESETB;
+	writel(val, udbg + PCIE_UDBG_EXTPLL);
+	udelay(100);
+
+	val = readl(phy + PCIE_PHY_PLL_LOCK_SIG) & ~PLL_LOCK_SIG_MASK;
+	writel(val, phy + PCIE_PHY_PLL_LOCK_SIG);
+
+	writel(0x00, phy + 0x000c);
+	writel(0x55, phy + 0x0928);
+	writel(0x02, phy + 0x0580);
+	writel(0x00, phy + 0x0208);
+	writel(0x00, phy + 0x0228);
+	writel(0x00, phy + 0x1044);
+	writel(0x00, phy + 0x1048);
+	writel(0x00, phy + 0x104c);
+	writel(0x00, phy + 0x1050);
+	writel(0x00, phy + 0x185c);
+	writel(0x00, phy + 0x2044);
+	writel(0x00, phy + 0x2048);
+	writel(0x00, phy + 0x204c);
+	writel(0x00, phy + 0x2050);
+	writel(0x00, phy + 0x285c);
+	udelay(10);
 }
 
 static void zumapro_pcie_phy_pwrdn_clear(struct zumapro_pcie *zp)
@@ -358,10 +498,16 @@ static int zumapro_pcie_host_init(struct dw_pcie_rp *pp)
 
 	writel(SOC_CLK_MODE_SW_OSC, zp->soc + PCIE_SOC_CLK_MODE);
 
-	zumapro_pcie_phy_pwrdn_clear(zp);
+	if (zumapro_pcie_two_lane(zp))
+		zumapro_pcie_phy_pwrdn_clear_2l(zp);
+	else
+		zumapro_pcie_phy_pwrdn_clear(zp);
 	zumapro_pcie_phy_config(zp);
 
 	regmap_update_bits(zp->pmu, zp->pmu_offset, BIT(10), BIT(10));
+
+	if (zumapro_pcie_two_lane(zp))
+		zumapro_pcie_phy_ungate_2l(zp);
 
 	gpiod_set_value_cansleep(zp->perst, 1);
 	usleep_range(zp->perst_delay_us, zp->perst_delay_us + 2000);
@@ -405,6 +551,9 @@ static int zumapro_pcie_start_link(struct dw_pcie *pci)
 
 	dev_info(pci->dev, "ltssm after enable: 0x%02x pcs_pm=0x%08x\n",
 		 val, readl(zp->pcs + PCIE_PCS_PM_POWER_STATE));
+
+	if (val == S_L0 && zumapro_pcie_two_lane(zp))
+		writel(PCS_PLL_BIAS_ALWAYS_ON, zp->pcs + PCIE_PCS_PLL_BIAS_CTRL);
 
 	return 0;
 }
