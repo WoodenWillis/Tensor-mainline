@@ -547,6 +547,12 @@
 		clock-names = "oscclk", "noc", "pcie";
 	};
 
+	sysreg_hsi1: syscon@12020000 {
+		compatible = "google,zumapro-hsi1-sysreg", "syscon";
+		reg = <0x0 0x12020000 0x2000>;
+		clocks = <&cmu_hsi1 CLK_GOUT_HSI1_SYSREG_HSI1_PCLK>;
+	};
+
 	cmu_hsi2: clock-controller@13000000 {
 		compatible = "google,zumapro-cmu-hsi2";
 		reg = <0x0 0x13000000 0x8000>;
