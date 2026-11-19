@@ -115,6 +115,8 @@
 
 #define EP_SAMSUNG_MODEM		4
 
+#define MSI_FAKE_MULTI_MSG_16		(0x4 << 1)
+
 #define MAX_L2_TIMEOUT			2000
 #define PMA_PLL_OFF_TIMEOUT		100
 #define ZUMAPRO_PCIE_MAX_CH		2
@@ -142,6 +144,10 @@ struct zumapro_pcie {
 	int			max_link_width;
 	struct mutex		power_lock;
 	struct pci_saved_state	*rp_state;
+	struct pci_ops		modem_bus_ops;
+	struct pci_ops		*dw_bus_ops;
+	unsigned int		modem_devfn;
+	u8			modem_msi_cap;
 };
 
 static struct zumapro_pcie *zumapro_pcie_ch[ZUMAPRO_PCIE_MAX_CH];
@@ -898,6 +904,59 @@ static void zumapro_pcie_set_iocc(struct zumapro_pcie *zp)
 			   SYSREG_SHARABLE_ENABLE);
 }
 
+static int zumapro_pcie_modem_bus_read(struct pci_bus *bus, unsigned int devfn,
+				       int where, int size, u32 *val)
+{
+	struct dw_pcie_rp *pp = bus->sysdata;
+	struct zumapro_pcie *zp = to_zumapro_pcie(to_dw_pcie_from_pp(pp));
+	int ret;
+
+	ret = zp->dw_bus_ops->read(bus, devfn, where, size, val);
+	if (ret || !zp->modem_msi_cap || devfn != zp->modem_devfn)
+		return ret;
+
+	if (where == zp->modem_msi_cap + PCI_MSI_FLAGS &&
+	    !(*val & PCI_MSI_FLAGS_QMASK))
+		*val |= MSI_FAKE_MULTI_MSG_16;
+
+	return ret;
+}
+
+static void zumapro_pcie_hook_modem_bus(struct zumapro_pcie *zp)
+{
+	struct pci_dev *rp = zumapro_pcie_root_port(zp);
+
+	if (!rp)
+		return;
+
+	if (rp->subordinate && !zp->dw_bus_ops) {
+		zp->dw_bus_ops = rp->subordinate->ops;
+		zp->modem_bus_ops = *zp->dw_bus_ops;
+		zp->modem_bus_ops.read = zumapro_pcie_modem_bus_read;
+		pci_bus_set_ops(rp->subordinate, &zp->modem_bus_ops);
+	}
+
+	pci_dev_put(rp);
+}
+
+static void zumapro_pcie_cache_modem_msi(struct zumapro_pcie *zp)
+{
+	struct pci_dev *rp = zumapro_pcie_root_port(zp);
+	struct pci_dev *ep;
+
+	if (!rp)
+		return;
+
+	ep = rp->subordinate ? pci_get_slot(rp->subordinate, PCI_DEVFN(0, 0)) : NULL;
+	if (ep) {
+		zp->modem_devfn = ep->devfn;
+		zp->modem_msi_cap = ep->msi_cap;
+		pci_dev_put(ep);
+	}
+
+	pci_dev_put(rp);
+}
+
 static int zumapro_pcie_link_on(struct zumapro_pcie *zp, int speed, int width)
 {
 	struct dw_pcie *pci = &zp->pci;
@@ -932,9 +991,11 @@ static int zumapro_pcie_link_on(struct zumapro_pcie *zp, int speed, int width)
 	enable_irq(zp->irq);
 
 	if (!zp->scanned) {
+		zumapro_pcie_hook_modem_bus(zp);
 		pci_lock_rescan_remove();
 		pci_rescan_bus(pci->pp.bridge->bus);
 		pci_unlock_rescan_remove();
+		zumapro_pcie_cache_modem_msi(zp);
 		zp->scanned = true;
 	}
 
