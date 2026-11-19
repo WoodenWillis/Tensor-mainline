@@ -292,17 +292,6 @@
 
 &pcie_0 {
 	reset-gpios = <&gph0 0 GPIO_ACTIVE_HIGH>;
-	modem-gpios = <&gpp8 3 GPIO_ACTIVE_HIGH>,
-		      <&gpp12 2 GPIO_ACTIVE_HIGH>,
-		      <&gpp12 3 GPIO_ACTIVE_HIGH>,
-		      <&gpp16 3 GPIO_ACTIVE_HIGH>,
-		      <&gpp16 0 GPIO_ACTIVE_HIGH>,
-		      <&gpp16 2 GPIO_ACTIVE_HIGH>,
-		      <&gpp16 1 GPIO_ACTIVE_HIGH>,
-		      <&gpp21 6 GPIO_ACTIVE_HIGH>,
-		      <&gpa5 0 GPIO_ACTIVE_HIGH>,
-		      <&gpa5 1 GPIO_ACTIVE_HIGH>,
-		      <&gpa5 2 GPIO_ACTIVE_HIGH>;
 	status = "okay";
 };
 

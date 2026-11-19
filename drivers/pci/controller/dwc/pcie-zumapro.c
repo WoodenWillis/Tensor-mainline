@@ -96,21 +96,6 @@
 
 #define WLAN_POWER_ON_MS		10
 
-enum zumapro_pcie_modem_gpio {
-	AP2CP_PM_WRST_N,
-	AP2CP_CP_PWR_ON,
-	AP2CP_NRESET_N,
-	AP2CP_CP_WRST_N,
-	AP2CP_WAKE_UP,
-	AP2CP_PDA_ACTIVE,
-	AP2CP_DUMP_NOTI,
-	AP2CP_PARTIAL_RST_N,
-	CP2AP_CP_PS_HOLD,
-	CP2AP_WAKE_UP,
-	CP2AP_PHONE_ACTIVE,
-	MODEM_GPIO_MAX,
-};
-
 struct zumapro_pcie {
 	struct dw_pcie		pci;
 	void __iomem		*soc;
@@ -123,7 +108,6 @@ struct zumapro_pcie {
 	u32			pmu_offset;
 	struct gpio_desc	*perst;
 	struct gpio_desc	*wlan;
-	struct gpio_descs	*modem;
 	u32			perst_delay_us;
 };
 
@@ -442,79 +426,6 @@ static void zumapro_pcie_phy_pwrdn_clear(struct zumapro_pcie *zp)
 	udelay(10);
 }
 
-static void zumapro_pcie_modem_set(struct zumapro_pcie *zp, unsigned int gpio,
-				   int value, unsigned int delay_ms)
-{
-	gpiod_set_value_cansleep(zp->modem->desc[gpio], value);
-	if (delay_ms)
-		msleep(delay_ms);
-}
-
-static int zumapro_pcie_modem_get(struct zumapro_pcie *zp, unsigned int gpio)
-{
-	return gpiod_get_value_cansleep(zp->modem->desc[gpio]);
-}
-
-static void zumapro_pcie_modem_status(struct zumapro_pcie *zp, const char *when)
-{
-	if (!zp->modem)
-		return;
-
-	dev_info(zp->pci.dev, "modem %s: ps_hold=%d wake_up=%d phone_active=%d\n",
-		 when, zumapro_pcie_modem_get(zp, CP2AP_CP_PS_HOLD),
-		 zumapro_pcie_modem_get(zp, CP2AP_WAKE_UP),
-		 zumapro_pcie_modem_get(zp, CP2AP_PHONE_ACTIVE));
-}
-
-static void zumapro_pcie_modem_power_off(struct zumapro_pcie *zp)
-{
-	zumapro_pcie_modem_set(zp, AP2CP_WAKE_UP, 1, 10);
-	zumapro_pcie_modem_set(zp, AP2CP_WAKE_UP, 0, 0);
-	zumapro_pcie_modem_set(zp, AP2CP_NRESET_N, 0, 0);
-	zumapro_pcie_modem_set(zp, AP2CP_CP_WRST_N, 0, 0);
-	zumapro_pcie_modem_set(zp, AP2CP_CP_PWR_ON, 0, 30);
-	zumapro_pcie_modem_set(zp, AP2CP_PM_WRST_N, 0, 50);
-}
-
-static void zumapro_pcie_modem_power_on(struct zumapro_pcie *zp)
-{
-	zumapro_pcie_modem_set(zp, AP2CP_PDA_ACTIVE, 1, 0);
-	zumapro_pcie_modem_set(zp, AP2CP_DUMP_NOTI, 0, 0);
-	zumapro_pcie_modem_set(zp, AP2CP_PARTIAL_RST_N, 1, 0);
-
-	zumapro_pcie_modem_power_off(zp);
-
-	zumapro_pcie_modem_set(zp, AP2CP_PM_WRST_N, 1, 10);
-	zumapro_pcie_modem_set(zp, AP2CP_CP_PWR_ON, 1, 10);
-	zumapro_pcie_modem_set(zp, AP2CP_NRESET_N, 1, 10);
-	zumapro_pcie_modem_set(zp, AP2CP_CP_WRST_N, 1, 0);
-}
-
-static int zumapro_pcie_modem_gpios(struct zumapro_pcie *zp)
-{
-	struct device *dev = zp->pci.dev;
-	unsigned int i;
-	int ret;
-
-	/* TODO(will): move to the modem driver once cpif owns these GPIOs */
-	zp->modem = devm_gpiod_get_array_optional(dev, "modem", GPIOD_ASIS);
-	if (IS_ERR_OR_NULL(zp->modem))
-		return PTR_ERR_OR_ZERO(zp->modem);
-	if (zp->modem->ndescs != MODEM_GPIO_MAX)
-		return -EINVAL;
-
-	for (i = 0; i < MODEM_GPIO_MAX; i++) {
-		if (i < CP2AP_CP_PS_HOLD)
-			ret = gpiod_direction_output(zp->modem->desc[i], 0);
-		else
-			ret = gpiod_direction_input(zp->modem->desc[i]);
-		if (ret)
-			return ret;
-	}
-
-	return 0;
-}
-
 static u32 zumapro_pcie_irq_ack(void __iomem *elbi, u32 reg)
 {
 	u32 val = readl(elbi + reg);
@@ -585,11 +496,6 @@ static int zumapro_pcie_host_init(struct dw_pcie_rp *pp)
 	gpiod_set_value_cansleep(zp->wlan, 1);
 	msleep(WLAN_POWER_ON_MS);
 
-	if (zp->modem) {
-		zumapro_pcie_modem_status(zp, "before power-on");
-		zumapro_pcie_modem_power_on(zp);
-	}
-
 	writel(SOC_CLK_MODE_SW_OSC, zp->soc + PCIE_SOC_CLK_MODE);
 
 	if (zumapro_pcie_two_lane(zp))
@@ -645,8 +551,6 @@ static int zumapro_pcie_start_link(struct dw_pcie *pci)
 
 	dev_info(pci->dev, "ltssm after enable: 0x%02x pcs_pm=0x%08x\n",
 		 val, readl(zp->pcs + PCIE_PCS_PM_POWER_STATE));
-
-	zumapro_pcie_modem_status(zp, "after link poll");
 
 	if (val == S_L0 && zumapro_pcie_two_lane(zp))
 		writel(PCS_PLL_BIAS_ALWAYS_ON, zp->pcs + PCIE_PCS_PLL_BIAS_CTRL);
@@ -731,10 +635,6 @@ static int zumapro_pcie_probe(struct platform_device *pdev)
 	zp->wlan = devm_gpiod_get_optional(dev, "wlan-reg-on", GPIOD_OUT_LOW);
 	if (IS_ERR(zp->wlan))
 		return PTR_ERR(zp->wlan);
-
-	ret = zumapro_pcie_modem_gpios(zp);
-	if (ret)
-		return ret;
 
 	if (of_property_read_u32(np, "samsung,perst-delay-us",
 				 &zp->perst_delay_us))
