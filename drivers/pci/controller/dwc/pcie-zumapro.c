@@ -91,6 +91,11 @@
 #define PCIE_PHY_OC_DONE		0x140c
 #define   OC_DONE_BIT			7
 
+#define PCIE_COHERENCY_CONTROL_3_OFF	0x8e8
+#define   AXCACHE1_ALL_PORTS		0x10101010
+#define   SYSREG_SHARABLE_MASK		0x3
+#define   SYSREG_SHARABLE_ENABLE	0x3
+
 #define PCIE_PHY_CONTROL_MASK		0x1
 #define PCIE_PHY_BYPASS			0x1
 
@@ -124,6 +129,8 @@ struct zumapro_pcie {
 	int			num_clks;
 	struct regmap		*pmu;
 	u32			pmu_offset;
+	struct regmap		*sysreg;
+	u32			sysreg_offset;
 	struct gpio_desc	*perst;
 	struct gpio_desc	*wlan;
 	u32			perst_delay_us;
@@ -669,6 +676,14 @@ static int zumapro_pcie_probe(struct platform_device *pdev)
 	if (of_property_read_u32(np, "samsung,pmu-offset", &zp->pmu_offset))
 		return -EINVAL;
 
+	zp->sysreg = syscon_regmap_lookup_by_phandle_args(np, "samsung,sysreg", 1,
+							  &zp->sysreg_offset);
+	if (IS_ERR(zp->sysreg)) {
+		if (PTR_ERR(zp->sysreg) != -ENOENT && PTR_ERR(zp->sysreg) != -ENODEV)
+			return PTR_ERR(zp->sysreg);
+		zp->sysreg = NULL;
+	}
+
 	zp->perst = devm_gpiod_get(dev, "reset", GPIOD_OUT_LOW);
 	if (IS_ERR(zp->perst))
 		return PTR_ERR(zp->perst);
@@ -873,6 +888,16 @@ static struct zumapro_pcie *zumapro_pcie_get(int ch_num)
 	return zumapro_pcie_ch[ch_num];
 }
 
+static void zumapro_pcie_set_iocc(struct zumapro_pcie *zp)
+{
+	if (!zp->sysreg)
+		return;
+
+	dw_pcie_writel_dbi(&zp->pci, PCIE_COHERENCY_CONTROL_3_OFF, AXCACHE1_ALL_PORTS);
+	regmap_update_bits(zp->sysreg, zp->sysreg_offset, SYSREG_SHARABLE_MASK,
+			   SYSREG_SHARABLE_ENABLE);
+}
+
 static int zumapro_pcie_link_on(struct zumapro_pcie *zp, int speed, int width)
 {
 	struct dw_pcie *pci = &zp->pci;
@@ -889,6 +914,7 @@ static int zumapro_pcie_link_on(struct zumapro_pcie *zp, int speed, int width)
 	ret = dw_pcie_setup_rc(&pci->pp);
 	if (ret)
 		return ret;
+	zumapro_pcie_set_iocc(zp);
 	zumapro_pcie_msi_enable(zp);
 
 	gpiod_set_value_cansleep(zp->perst, 1);

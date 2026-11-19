@@ -691,6 +691,7 @@
 			 <&cmu_hsi1 CLK_GOUT_HSI1_PCIE_IA>;
 		samsung,pmu-syscon = <&pmu_system_controller>;
 		samsung,pmu-offset = <0x3ec4>;
+		samsung,sysreg = <&sysreg_hsi1 0x704>;
 		samsung,perst-delay-us = <18000>;
 		status = "disabled";
 	};
