@@ -13,6 +13,7 @@
 #include <dt-bindings/soc/samsung,exynos-usi.h>
 #include "gs101-pinctrl.h"
 #include "zumapro.dtsi"
+#include "caiman-modem.dtsi"
 
 / {
 	model = "Google Pixel 9 Pro (caiman)";
