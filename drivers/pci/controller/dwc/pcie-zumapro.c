@@ -756,6 +756,17 @@ static int zumapro_pcie_probe(struct platform_device *pdev)
 				"zumapro-pcie", &zp->pci.pp);
 }
 
+static void zumapro_pcie_fixup_modem_class(struct pci_dev *dev)
+{
+	if (dev->hdr_type != PCI_HEADER_TYPE_NORMAL ||
+	    dev->class >> 8 != PCI_CLASS_NOT_DEFINED)
+		return;
+
+	dev->class = PCI_CLASS_NETWORK_OTHER << 8;
+}
+DECLARE_PCI_FIXUP_EARLY(PCI_VENDOR_ID_SAMSUNG, 0xa5a5,
+			zumapro_pcie_fixup_modem_class);
+
 static const struct of_device_id zumapro_pcie_of_match[] = {
 	{ .compatible = "google,zumapro-pcie" },
 	{ }
