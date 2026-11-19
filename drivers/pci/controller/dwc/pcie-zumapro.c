@@ -96,6 +96,8 @@
 
 #define WLAN_POWER_ON_MS		10
 
+#define EP_SAMSUNG_MODEM		4
+
 struct zumapro_pcie {
 	struct dw_pcie		pci;
 	void __iomem		*soc;
@@ -109,6 +111,8 @@ struct zumapro_pcie {
 	struct gpio_desc	*perst;
 	struct gpio_desc	*wlan;
 	u32			perst_delay_us;
+	bool			on_demand;
+	bool			link_requested;
 };
 
 #define to_zumapro_pcie(x)	container_of((x), struct zumapro_pcie, pci)
@@ -509,8 +513,10 @@ static int zumapro_pcie_host_init(struct dw_pcie_rp *pp)
 	if (zumapro_pcie_two_lane(zp))
 		zumapro_pcie_phy_ungate_2l(zp);
 
-	gpiod_set_value_cansleep(zp->perst, 1);
-	usleep_range(zp->perst_delay_us, zp->perst_delay_us + 2000);
+	if (!zp->on_demand) {
+		gpiod_set_value_cansleep(zp->perst, 1);
+		usleep_range(zp->perst_delay_us, zp->perst_delay_us + 2000);
+	}
 
 	zumapro_pcie_msi_enable(zp);
 
@@ -527,6 +533,9 @@ static int zumapro_pcie_start_link(struct dw_pcie *pci)
 	void __iomem *elbi = pci->elbi_base;
 	u32 val;
 	int i;
+
+	if (zp->on_demand && !zp->link_requested)
+		return 0;
 
 	val = readl(elbi + PCIE_APP_REQ_EXIT_L1_MODE);
 	val |= APP_REQ_EXIT_L1_MODE | L1_REQ_NAK_CONTROL_MASTER;
@@ -596,6 +605,7 @@ static int zumapro_pcie_probe(struct platform_device *pdev)
 	struct device *dev = &pdev->dev;
 	struct device_node *np = dev->of_node;
 	struct zumapro_pcie *zp;
+	u32 ep_type;
 	int irq, ret;
 
 	zp = devm_kzalloc(dev, sizeof(*zp), GFP_KERNEL);
@@ -635,6 +645,9 @@ static int zumapro_pcie_probe(struct platform_device *pdev)
 	zp->wlan = devm_gpiod_get_optional(dev, "wlan-reg-on", GPIOD_OUT_LOW);
 	if (IS_ERR(zp->wlan))
 		return PTR_ERR(zp->wlan);
+
+	zp->on_demand = !of_property_read_u32(np, "samsung,ep-device-type", &ep_type) &&
+			ep_type == EP_SAMSUNG_MODEM;
 
 	if (of_property_read_u32(np, "samsung,perst-delay-us",
 				 &zp->perst_delay_us))

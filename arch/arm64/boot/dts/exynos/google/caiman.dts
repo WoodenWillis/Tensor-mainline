@@ -292,6 +292,7 @@
 
 &pcie_0 {
 	reset-gpios = <&gph0 0 GPIO_ACTIVE_HIGH>;
+	samsung,ep-device-type = <4>; /* EP_SAMSUNG_MODEM */
 	status = "okay";
 };
 
