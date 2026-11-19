@@ -13,12 +13,15 @@
 #include <linux/mfd/syscon.h>
 #include <linux/module.h>
 #include <linux/of.h>
+#include <linux/pci.h>
+#include <linux/pcie-zumapro.h>
 #include <linux/platform_device.h>
 #include <linux/regmap.h>
 
 #include "pcie-designware.h"
 
 #define PCIE_IRQ0			0x0000
+#define   IRQ_RADM_PM_TO_ACK		BIT(29)
 #define PCIE_IRQ1			0x0004
 #define PCIE_IRQ2			0x0008
 #define   IRQ_MSI_RISING_ASSERT		BIT(17)
@@ -27,10 +30,13 @@
 #define PCIE_DEVICE_TYPE		0x0080
 #define   DEVICE_TYPE_RC		0x4
 #define PCIE_APP_LTSSM_ENABLE		0x0054
+#define PCIE_APP_REQ_EXIT_L1		0x006c
+#define XMIT_PME_TURNOFF		0x0118
 #define   LTSSM_ENABLE			0x1
 #define   LTSSM_DISABLE			0x0
 #define PCIE_L1_EXIT_OFF		0x1078
 #define PCIE_SOFT_PWR_RST		0x03a4
+#define   SOFT_PWR_RESET		BIT(1)
 #define PCIE_SLV_PEND_SEL_NAK		0x03d8
 #define PCIE_APP_XFER_PENDING		0x0074
 #define PCIE_LINKDOWN_RST_CTRL_SEL	0x03a0
@@ -50,9 +56,11 @@
 #define   S_RCVRY_LOCK			0x0d
 #define   S_L0				0x11
 #define   S_L1_IDLE			0x14
+#define   S_L2_IDLE			0x15
 
 #define PCIE_SOC_CLK_MODE		0x4000
 #define   SOC_CLK_MODE_SW_OSC		0x15
+#define   SOC_CLK_MODE_LEVEL_MASK	0x3
 #define PCIE_SOC_CTRL			0x4004
 #define   SOC_CTRL_PHY_CLK_SEL_EXTPLL	(0x3 << 4)
 #define   SOC_CTRL_PHY_CLK_TCXO		BIT(2)
@@ -75,6 +83,8 @@
 #define PCIE_PHY_PLL_LOCK_SIG		0x0600
 #define   PLL_LOCK_SIG_MASK		(0x3 << 4)
 #define PCIE_PHY_LANE_STRIDE		0x1000
+#define PCIE_PHY_PLL_STATE		0x0260
+#define   PMA_PLL_ENGAGED		BIT(2)
 #define PCIE_PHY_PLL_LOCK		0x0a80
 #define PCIE_PHY_CDR_LOCK		0x15c0
 #define   CDR_LOCK_BIT			4
@@ -86,6 +96,8 @@
 
 #define PCIE_PCS_PLL_BIAS_CTRL		0x150
 #define   PCS_PLL_BIAS_ALWAYS_ON	0x300d5
+#define   PCS_PLL_OFF_BIAS_ON		0x300d9
+#define   PCS_PLL_OFF_BIAS_OFF		0x300de
 #define PCIE_PCS_PM_POWER_STATE		0x188
 
 #define LINK_WAIT_US			10
@@ -97,6 +109,10 @@
 #define WLAN_POWER_ON_MS		10
 
 #define EP_SAMSUNG_MODEM		4
+
+#define MAX_L2_TIMEOUT			2000
+#define PMA_PLL_OFF_TIMEOUT		100
+#define ZUMAPRO_PCIE_MAX_CH		2
 
 struct zumapro_pcie {
 	struct dw_pcie		pci;
@@ -113,7 +129,15 @@ struct zumapro_pcie {
 	u32			perst_delay_us;
 	bool			on_demand;
 	bool			link_requested;
+	bool			scanned;
+	int			irq;
+	int			max_link_speed;
+	int			max_link_width;
+	struct mutex		power_lock;
+	struct pci_saved_state	*rp_state;
 };
+
+static struct zumapro_pcie *zumapro_pcie_ch[ZUMAPRO_PCIE_MAX_CH];
 
 #define to_zumapro_pcie(x)	container_of((x), struct zumapro_pcie, pci)
 
@@ -484,6 +508,22 @@ static void zumapro_pcie_msi_enable(struct zumapro_pcie *zp)
 	writel(val, elbi + PCIE_IRQ2_EN);
 }
 
+static void zumapro_pcie_phy_power_on(struct zumapro_pcie *zp)
+{
+	writel(SOC_CLK_MODE_SW_OSC, zp->soc + PCIE_SOC_CLK_MODE);
+
+	if (zumapro_pcie_two_lane(zp))
+		zumapro_pcie_phy_pwrdn_clear_2l(zp);
+	else
+		zumapro_pcie_phy_pwrdn_clear(zp);
+	zumapro_pcie_phy_config(zp);
+
+	regmap_update_bits(zp->pmu, zp->pmu_offset, BIT(10), BIT(10));
+
+	if (zumapro_pcie_two_lane(zp))
+		zumapro_pcie_phy_ungate_2l(zp);
+}
+
 static int zumapro_pcie_host_init(struct dw_pcie_rp *pp)
 {
 	struct dw_pcie *pci = to_dw_pcie_from_pp(pp);
@@ -500,18 +540,7 @@ static int zumapro_pcie_host_init(struct dw_pcie_rp *pp)
 	gpiod_set_value_cansleep(zp->wlan, 1);
 	msleep(WLAN_POWER_ON_MS);
 
-	writel(SOC_CLK_MODE_SW_OSC, zp->soc + PCIE_SOC_CLK_MODE);
-
-	if (zumapro_pcie_two_lane(zp))
-		zumapro_pcie_phy_pwrdn_clear_2l(zp);
-	else
-		zumapro_pcie_phy_pwrdn_clear(zp);
-	zumapro_pcie_phy_config(zp);
-
-	regmap_update_bits(zp->pmu, zp->pmu_offset, BIT(10), BIT(10));
-
-	if (zumapro_pcie_two_lane(zp))
-		zumapro_pcie_phy_ungate_2l(zp);
+	zumapro_pcie_phy_power_on(zp);
 
 	if (!zp->on_demand) {
 		gpiod_set_value_cansleep(zp->perst, 1);
@@ -606,12 +635,13 @@ static int zumapro_pcie_probe(struct platform_device *pdev)
 	struct device_node *np = dev->of_node;
 	struct zumapro_pcie *zp;
 	u32 ep_type;
-	int irq, ret;
+	int irq, ret, ch;
 
 	zp = devm_kzalloc(dev, sizeof(*zp), GFP_KERNEL);
 	if (!zp)
 		return -ENOMEM;
 
+	mutex_init(&zp->power_lock);
 	zp->pci.dev = dev;
 	zp->pci.ops = &zumapro_dw_pcie_ops;
 	zp->pci.pp.ops = &zumapro_pcie_host_ops;
@@ -665,9 +695,339 @@ static int zumapro_pcie_probe(struct platform_device *pdev)
 	if (ret)
 		return ret;
 
-	return devm_request_irq(dev, irq, zumapro_pcie_irq_handler, 0,
-				"zumapro-pcie", &zp->pci.pp);
+	zp->max_link_speed = zp->pci.max_link_speed;
+	zp->max_link_width = zp->pci.num_lanes;
+
+	zp->irq = irq;
+	ret = devm_request_irq(dev, irq, zumapro_pcie_irq_handler,
+			       zp->on_demand ? IRQF_NO_AUTOEN : 0,
+			       "zumapro-pcie", &zp->pci.pp);
+	if (ret)
+		return ret;
+
+	ch = of_alias_get_id(np, "pcie");
+	if (ch >= 0 && ch < ZUMAPRO_PCIE_MAX_CH)
+		zumapro_pcie_ch[ch] = zp;
+
+	return 0;
 }
+
+static void zumapro_pcie_phy_pwrdn_2l(struct zumapro_pcie *zp)
+{
+	void __iomem *udbg = zp->udbg;
+	void __iomem *phy = zp->phy;
+	void __iomem *pcs = zp->pcs;
+	u32 val;
+	int cnt;
+
+	val = readl(phy + 0x0204) & ~(0x3 << 2);
+	writel(val, phy + 0x0204);
+
+	writel(PCS_PLL_OFF_BIAS_ON, pcs + PCIE_PCS_PLL_BIAS_CTRL);
+	udelay(5);
+
+	writel(0x2a, phy + 0x1044);
+	writel(0xaa, phy + 0x1048);
+	writel(0xa8, phy + 0x104c);
+	writel(0x80, phy + 0x1050);
+	writel(0x0a, phy + 0x185c);
+	udelay(1);
+
+	writel(0x2a, phy + 0x2044);
+	writel(0xaa, phy + 0x2048);
+	writel(0xa8, phy + 0x204c);
+	writel(0x80, phy + 0x2050);
+	writel(0x0a, phy + 0x285c);
+	udelay(1);
+
+	writel(0xff, phy + 0x0208);
+	writel(0xff, phy + 0x0228);
+	udelay(1);
+
+	writel(0x0a, phy + 0x0580);
+	writel(0xaa, phy + 0x0928);
+	writel(0x0a, phy + 0x000c);
+
+	val = readl(phy + PCIE_PHY_PLL_LOCK_SIG) | (0x2 << 4);
+	writel(val, phy + PCIE_PHY_PLL_LOCK_SIG);
+
+	writel(PCS_PLL_OFF_BIAS_OFF, pcs + PCIE_PCS_PLL_BIAS_CTRL);
+	udelay(5);
+
+	for (cnt = 0; cnt < PMA_PLL_OFF_TIMEOUT; cnt++) {
+		if (!(readl(phy + PCIE_PHY_PLL_STATE) & PMA_PLL_ENGAGED))
+			break;
+		udelay(1);
+	}
+	if (cnt == PMA_PLL_OFF_TIMEOUT) {
+		dev_err(zp->pci.dev, "PMA PLL did not turn off\n");
+		return;
+	}
+
+	val = readl(udbg + PCIE_UDBG_EXTPLL) | EXTPLL_RESETB;
+	writel(val, udbg + PCIE_UDBG_EXTPLL);
+	udelay(10);
+}
+
+static void zumapro_pcie_phy_pwrdn_1l(struct zumapro_pcie *zp)
+{
+	void __iomem *udbg = zp->udbg;
+	void __iomem *phy = zp->phy;
+	u32 val;
+
+	val = readl(phy + 0x0204) & ~(0x3 << 2);
+	writel(val, phy + 0x0204);
+
+	writel(0x2a, phy + 0x1044);
+	writel(0xaa, phy + 0x1048);
+	writel(0xa8, phy + 0x104c);
+	writel(0x80, phy + 0x1050);
+	writel(0x0a, phy + 0x185c);
+	udelay(1);
+
+	writel(0xff, phy + 0x0208);
+	udelay(1);
+
+	writel(0x0a, phy + 0x0580);
+	writel(0xaa, phy + 0x0928);
+	writel(0x0a, phy + 0x000c);
+	udelay(50);
+
+	val = readl(udbg + PCIE_UDBG_EXTPLL) & ~EXTPLL_INIT;
+	writel(val, udbg + PCIE_UDBG_EXTPLL);
+	udelay(10);
+}
+
+static void zumapro_pcie_send_pme_turn_off(struct zumapro_pcie *zp)
+{
+	void __iomem *elbi = zp->pci.elbi_base;
+	u32 val;
+	int cnt;
+
+	if (!zumapro_pcie_link_up(&zp->pci))
+		return;
+
+	writel(0x1, elbi + PCIE_APP_REQ_EXIT_L1);
+	val = readl(elbi + PCIE_APP_REQ_EXIT_L1_MODE) & ~APP_REQ_EXIT_L1_MODE;
+	writel(val | L1_REQ_NAK_CONTROL_MASTER, elbi + PCIE_APP_REQ_EXIT_L1_MODE);
+
+	writel(0x1, elbi + XMIT_PME_TURNOFF);
+	for (cnt = 0; cnt < MAX_L2_TIMEOUT; cnt++) {
+		if (readl(elbi + PCIE_IRQ0) & IRQ_RADM_PM_TO_ACK) {
+			udelay(10);
+			break;
+		}
+		udelay(10);
+	}
+	if (cnt == MAX_L2_TIMEOUT)
+		dev_err(zp->pci.dev, "no PME_TO_Ack from the endpoint\n");
+	writel(0x0, elbi + XMIT_PME_TURNOFF);
+
+	for (cnt = 0; cnt < MAX_L2_TIMEOUT; cnt++) {
+		val = readl(elbi + PCIE_ELBI_RDLH_LINKUP) & LTSSM_STATE_MASK;
+		if (val == S_L2_IDLE)
+			break;
+		udelay(10);
+	}
+}
+
+static struct pci_dev *zumapro_pcie_root_port(struct zumapro_pcie *zp)
+{
+	return pci_get_slot(zp->pci.pp.bridge->bus, 0);
+}
+
+static void zumapro_pcie_save_root_port(struct zumapro_pcie *zp)
+{
+	struct pci_dev *rp = zumapro_pcie_root_port(zp);
+
+	if (!rp)
+		return;
+
+	pci_save_state(rp);
+	kfree(zp->rp_state);
+	zp->rp_state = pci_store_saved_state(rp);
+	pci_dev_put(rp);
+}
+
+static void zumapro_pcie_restore_root_port(struct zumapro_pcie *zp)
+{
+	struct pci_dev *rp;
+
+	if (!zp->rp_state)
+		return;
+
+	rp = zumapro_pcie_root_port(zp);
+	if (!rp)
+		return;
+
+	pci_load_saved_state(rp, zp->rp_state);
+	pci_restore_state(rp);
+	pci_dev_put(rp);
+}
+
+static struct zumapro_pcie *zumapro_pcie_get(int ch_num)
+{
+	if (ch_num < 0 || ch_num >= ZUMAPRO_PCIE_MAX_CH)
+		return NULL;
+
+	return zumapro_pcie_ch[ch_num];
+}
+
+static int zumapro_pcie_link_on(struct zumapro_pcie *zp, int speed, int width)
+{
+	struct dw_pcie *pci = &zp->pci;
+	int ret;
+
+	pci->max_link_speed = speed;
+	pci->num_lanes = width;
+
+	regmap_update_bits(zp->pmu, zp->pmu_offset, PCIE_PHY_CONTROL_MASK,
+			   PCIE_PHY_BYPASS);
+	zumapro_pcie_phy_power_on(zp);
+	zumapro_pcie_restore_root_port(zp);
+
+	ret = dw_pcie_setup_rc(&pci->pp);
+	if (ret)
+		return ret;
+	zumapro_pcie_msi_enable(zp);
+
+	gpiod_set_value_cansleep(zp->perst, 1);
+	usleep_range(zp->perst_delay_us, zp->perst_delay_us + 2000);
+
+	zp->link_requested = true;
+	ret = dw_pcie_start_link(pci);
+	if (!ret)
+		ret = dw_pcie_wait_for_link(pci);
+	if (ret) {
+		zp->link_requested = false;
+		return ret;
+	}
+
+	enable_irq(zp->irq);
+
+	if (!zp->scanned) {
+		pci_lock_rescan_remove();
+		pci_rescan_bus(pci->pp.bridge->bus);
+		pci_unlock_rescan_remove();
+		zp->scanned = true;
+	}
+
+	return 0;
+}
+
+int zumapro_pcie_poweron(int ch_num, int speed, int width)
+{
+	struct zumapro_pcie *zp = zumapro_pcie_get(ch_num);
+	int ret = 0;
+
+	if (!zp)
+		return -ENODEV;
+
+	dev_info(zp->pci.dev, "poweron requested: Gen%d x%d\n", speed, width);
+
+	mutex_lock(&zp->power_lock);
+	if (!zp->link_requested)
+		ret = zumapro_pcie_link_on(zp, speed, width);
+	mutex_unlock(&zp->power_lock);
+
+	return ret;
+}
+EXPORT_SYMBOL_GPL(zumapro_pcie_poweron);
+
+void zumapro_pcie_poweroff(int ch_num)
+{
+	struct zumapro_pcie *zp = zumapro_pcie_get(ch_num);
+	void __iomem *elbi;
+	u32 val;
+
+	if (!zp)
+		return;
+
+	elbi = zp->pci.elbi_base;
+
+	mutex_lock(&zp->power_lock);
+	if (!zp->link_requested)
+		goto unlock;
+
+	disable_irq(zp->irq);
+	zumapro_pcie_save_root_port(zp);
+	zumapro_pcie_send_pme_turn_off(zp);
+
+	gpiod_set_value_cansleep(zp->perst, 0);
+
+	val = readl(zp->soc + PCIE_SOC_CLK_MODE) & ~SOC_CLK_MODE_LEVEL_MASK;
+	writel(val, zp->soc + PCIE_SOC_CLK_MODE);
+
+	writel(LTSSM_DISABLE, elbi + PCIE_APP_LTSSM_ENABLE);
+
+	val = readl(elbi + PCIE_SOFT_PWR_RST) & ~SOFT_PWR_RESET;
+	writel(val, elbi + PCIE_SOFT_PWR_RST);
+	udelay(20);
+	writel(val | SOFT_PWR_RESET, elbi + PCIE_SOFT_PWR_RST);
+
+	if (zumapro_pcie_two_lane(zp))
+		zumapro_pcie_phy_pwrdn_2l(zp);
+	else
+		zumapro_pcie_phy_pwrdn_1l(zp);
+
+	regmap_update_bits(zp->pmu, zp->pmu_offset, PCIE_PHY_CONTROL_MASK, 0);
+
+	zp->link_requested = false;
+	dev_info(zp->pci.dev, "powered off\n");
+unlock:
+	mutex_unlock(&zp->power_lock);
+}
+EXPORT_SYMBOL_GPL(zumapro_pcie_poweroff);
+
+int zumapro_pcie_set_msi_ctrl_addr(int ch_num, u64 msi_ctrl_addr)
+{
+	struct zumapro_pcie *zp = zumapro_pcie_get(ch_num);
+
+	if (!zp)
+		return -ENODEV;
+
+	zp->pci.pp.msi_data = msi_ctrl_addr;
+	dev_info(zp->pci.dev, "MSI target set to %pad\n", &zp->pci.pp.msi_data);
+
+	return 0;
+}
+EXPORT_SYMBOL_GPL(zumapro_pcie_set_msi_ctrl_addr);
+
+int zumapro_pcie_get_max_link_speed(int ch_num)
+{
+	struct zumapro_pcie *zp = zumapro_pcie_get(ch_num);
+
+	return zp ? zp->max_link_speed : -ENODEV;
+}
+EXPORT_SYMBOL_GPL(zumapro_pcie_get_max_link_speed);
+
+int zumapro_pcie_get_max_link_width(int ch_num)
+{
+	struct zumapro_pcie *zp = zumapro_pcie_get(ch_num);
+
+	return zp ? zp->max_link_width : -ENODEV;
+}
+EXPORT_SYMBOL_GPL(zumapro_pcie_get_max_link_width);
+
+int zumapro_pcie_chk_link_status(int ch_num)
+{
+	struct zumapro_pcie *zp = zumapro_pcie_get(ch_num);
+
+	if (!zp)
+		return -ENODEV;
+
+	return zp->link_requested && zumapro_pcie_link_up(&zp->pci);
+}
+EXPORT_SYMBOL_GPL(zumapro_pcie_chk_link_status);
+
+void zumapro_pcie_set_perst_gpio(int ch_num, bool on)
+{
+	struct zumapro_pcie *zp = zumapro_pcie_get(ch_num);
+
+	if (zp)
+		gpiod_set_value_cansleep(zp->perst, on);
+}
+EXPORT_SYMBOL_GPL(zumapro_pcie_set_perst_gpio);
 
 static void zumapro_pcie_fixup_modem_class(struct pci_dev *dev)
 {

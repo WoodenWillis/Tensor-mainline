@@ -30,6 +30,8 @@
 		pinctrl10 = &pinctrl_hsi2ufs;
 		pinctrl11 = &pinctrl_peric0;
 		pinctrl12 = &pinctrl_peric1;
+		pcie0 = &pcie_0;
+		pcie1 = &pcie_1;
 		serial0 = &serial_0;
 	};
 
