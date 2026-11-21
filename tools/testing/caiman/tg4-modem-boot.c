@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: GPL-2.0-only
 #include <errno.h>
 #include <fcntl.h>
+#include <arpa/inet.h>
 #include <poll.h>
+#include <stddef.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -14,6 +16,12 @@
 #define IOCTL_MAGIC			'o'
 #define IOCTL_POWER_ON			_IO(IOCTL_MAGIC, 0x19)
 #define IOCTL_POWER_RESET		_IOW(IOCTL_MAGIC, 0x21, struct boot_mode)
+#define IOCTL_HANDOVER_BLOCK_INFO	_IO(IOCTL_MAGIC, 0x57)
+
+#define CPID_LEN			15
+#define CPSIG_LEN			64
+#define HANDOVER_VERSION		1
+#define DT_CHOSEN			"/sys/firmware/devicetree/base/chosen/"
 #define IOCTL_START_CP_BOOTLOADER	_IOW(IOCTL_MAGIC, 0x22, struct boot_mode)
 #define IOCTL_COMPLETE_NORMAL_BOOTUP	_IO(IOCTL_MAGIC, 0x23)
 #define IOCTL_GET_CP_STATUS		_IO(IOCTL_MAGIC, 0x27)
@@ -96,6 +104,42 @@ struct dl_frame_header {
 struct crc_message {
 	uint32_t cmd;
 	uint32_t crc;
+};
+
+struct t_handover_block_info {
+	uint32_t version;
+	uint32_t project_id;
+	uint32_t revision;
+	uint32_t major_id;
+	uint32_t minor_id;
+	uint32_t modem_sku;
+	uint32_t modem_hw;
+	uint32_t cpinfo0;
+	uint32_t cpinfo1;
+	uint32_t cpinfo2;
+	uint32_t rf_sub;
+	uint32_t rf_config;
+	uint32_t reserved[4];
+	char cpid[2][CPID_LEN + 1];
+	char cpsig[CPSIG_LEN + 1];
+} __attribute__((packed));
+
+struct handover_field {
+	const char *dt_name;
+	size_t offset;
+};
+
+static const struct handover_field handover_fields[] = {
+	{ "platform", offsetof(struct t_handover_block_info, project_id) },
+	{ "major", offsetof(struct t_handover_block_info, major_id) },
+	{ "minor", offsetof(struct t_handover_block_info, minor_id) },
+	{ "modem_sku", offsetof(struct t_handover_block_info, modem_sku) },
+	{ "modem_hw", offsetof(struct t_handover_block_info, modem_hw) },
+	{ "rf_sub", offsetof(struct t_handover_block_info, rf_sub) },
+	{ "rfid", offsetof(struct t_handover_block_info, rf_config) },
+	{ "product", offsetof(struct t_handover_block_info, reserved[0]) },
+	{ "stage", offsetof(struct t_handover_block_info, reserved[1]) },
+	{ "variant", offsetof(struct t_handover_block_info, reserved[2]) },
 };
 
 struct blob {
@@ -246,9 +290,68 @@ static int start_boot(int fd, int mode, const char *what)
 	return do_ioctl(fd, IOCTL_START_CP_BOOTLOADER, &bm, what);
 }
 
+static ssize_t read_dt_prop(const char *prop, void *buf, size_t len)
+{
+	char path[128];
+	ssize_t n;
+	int fd;
+
+	snprintf(path, sizeof(path), DT_CHOSEN "%s", prop);
+	fd = open(path, O_RDONLY);
+	if (fd < 0)
+		return -1;
+	n = read(fd, buf, len);
+	close(fd);
+
+	return n;
+}
+
+static int fill_handover_plat(struct t_handover_block_info *info)
+{
+	char prop[64];
+	uint32_t val;
+	size_t i;
+
+	for (i = 0; i < sizeof(handover_fields) / sizeof(handover_fields[0]); i++) {
+		snprintf(prop, sizeof(prop), "plat/%s", handover_fields[i].dt_name);
+		if (read_dt_prop(prop, &val, sizeof(val)) != sizeof(val)) {
+			fprintf(stderr, "missing DT property chosen/%s\n", prop);
+			return -1;
+		}
+		val = ntohl(val);
+		memcpy((uint8_t *)info + handover_fields[i].offset, &val, sizeof(val));
+		printf("handover %-10s %u\n", handover_fields[i].dt_name, val);
+	}
+
+	return 0;
+}
+
+static void fill_handover_cpid(char *cpid, const char *prop)
+{
+	printf("handover %s %s\n", prop,
+	       read_dt_prop(prop, cpid, CPID_LEN + 1) > 0 ? "present" : "missing");
+}
+
+static int send_handover_block(int fd)
+{
+	struct t_handover_block_info info;
+
+	memset(&info, 0, sizeof(info));
+	info.version = HANDOVER_VERSION;
+	if (fill_handover_plat(&info) < 0)
+		return -1;
+	fill_handover_cpid(info.cpid[0], "config/imei1");
+	fill_handover_cpid(info.cpid[1], "config/imei2");
+
+	return do_ioctl(fd, IOCTL_HANDOVER_BLOCK_INFO, &info, "IOCTL_HANDOVER_BLOCK_INFO");
+}
+
 static int start_bootloader(int fd, const struct images *im)
 {
 	const struct toc_entry *boot = find_section(im, "BOOT");
+
+	if (send_handover_block(fd) < 0)
+		return -1;
 
 	if (do_ioctl(fd, IOCTL_POWER_ON, NULL, "IOCTL_POWER_ON") < 0)
 		return -1;
