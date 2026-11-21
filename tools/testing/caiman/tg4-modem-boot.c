@@ -13,6 +13,7 @@
 
 #define IOCTL_MAGIC			'o'
 #define IOCTL_POWER_ON			_IO(IOCTL_MAGIC, 0x19)
+#define IOCTL_POWER_RESET		_IOW(IOCTL_MAGIC, 0x21, struct boot_mode)
 #define IOCTL_START_CP_BOOTLOADER	_IOW(IOCTL_MAGIC, 0x22, struct boot_mode)
 #define IOCTL_COMPLETE_NORMAL_BOOTUP	_IO(IOCTL_MAGIC, 0x23)
 #define IOCTL_GET_CP_STATUS		_IO(IOCTL_MAGIC, 0x27)
@@ -22,6 +23,11 @@
 
 #define CP_BOOT_MODE_NORMAL_BL1		32
 #define CP_BOOT_MODE_NORMAL_BOOTLOADER	33
+#define CP_BOOT_MODE_DUMP		1
+#define CP_BOOT_MODE_DUMP_BL1		34
+#define CP_BOOT_MODE_DUMP_BOOTLOADER	35
+
+#define STATE_CRASH_EXIT		2
 
 #define BOOT_BL1_SIZE			0xb400
 #define BOOT_BOOTLOADER_SIZE		0x16800
@@ -46,6 +52,15 @@
 #define UDL_CRC_ACK			0xc300
 #define UDL_FINISH			0xa400
 #define UDL_FINISH_ACK			0xc400
+
+#define UDL_DUMP_READY			0xa00d
+#define UDL_DUMP_READY_ACK		0xc00d
+#define UDL_DUMP_INFO			0xa200
+#define UDL_DUMP_INFO_ACK		0xc200
+#define DUMP_INFO_MAX			0x208
+#define DUMP_POLL_MS			2000
+#define DUMP_POLL_TRIES			15
+#define DUMP_HUP_RETRY_US		200000
 
 #define STATUS_WATCH_SECONDS		30
 
@@ -373,7 +388,88 @@ static int complete_boot(int fd)
 	return ret;
 }
 
-static void watch_status(int fd)
+static int wait_readable(int fd)
+{
+	struct pollfd pfd = { .fd = fd, .events = POLLIN };
+	int i;
+
+	for (i = 0; i < DUMP_POLL_TRIES; i++) {
+		pfd.revents = 0;
+		if (poll(&pfd, 1, DUMP_POLL_MS) < 0)
+			return -1;
+		if (pfd.revents & POLLIN)
+			return 0;
+		if (pfd.revents & POLLHUP)
+			usleep(DUMP_HUP_RETRY_US);
+	}
+
+	fprintf(stderr, "no crash info from the CP\n");
+
+	return -1;
+}
+
+static int start_dump_bootloader(int fd, const struct images *im)
+{
+	const struct toc_entry *boot = find_section(im, "BOOT");
+	struct boot_mode reset = { .idx = CP_BOOT_MODE_DUMP };
+
+	if (do_ioctl(fd, IOCTL_POWER_RESET, &reset, "IOCTL_POWER_RESET(DUMP)") < 0)
+		return -1;
+
+	if (load_range(fd, &im->modem, "BOOT BL1", boot->file_offset, BOOT_BL1_SIZE) < 0 ||
+	    start_boot(fd, CP_BOOT_MODE_DUMP_BL1, "START_CP_BOOTLOADER(DUMP BL1)") < 0)
+		return -1;
+
+	if (load_range(fd, &im->modem, "BOOT bootloader", boot->file_offset + BOOT_BL1_SIZE,
+		       BOOT_BOOTLOADER_SIZE) < 0 ||
+	    start_boot(fd, CP_BOOT_MODE_DUMP_BOOTLOADER, "START_CP_BOOTLOADER(DUMP)") < 0)
+		return -1;
+
+	return 0;
+}
+
+static void print_crash_info(const uint8_t *info, int len)
+{
+	int i;
+
+	printf("=== CP CRASH INFO ===\n");
+	for (i = 0; i < len && info[i]; i++)
+		putchar(info[i] >= 0x20 && info[i] < 0x7f ? info[i] : '.');
+	printf("\n=== end of crash info (%d bytes) ===\n", len);
+}
+
+static int read_crash_info(int fd)
+{
+	static uint8_t info[DUMP_INFO_MAX];
+	uint32_t cmd = UDL_DUMP_READY;
+	uint16_t header[2];
+	int len;
+
+	if (write(fd, &cmd, sizeof(cmd)) != sizeof(cmd) || wait_readable(fd) < 0 ||
+	    read(fd, &cmd, sizeof(cmd)) != sizeof(cmd) || cmd != UDL_DUMP_READY_ACK) {
+		fprintf(stderr, "dump READY failed, got 0x%x\n", cmd);
+		return -1;
+	}
+
+	cmd = UDL_DUMP_INFO;
+	if (write(fd, &cmd, sizeof(cmd)) != sizeof(cmd) || wait_readable(fd) < 0 ||
+	    read(fd, header, sizeof(header)) != sizeof(header) ||
+	    header[0] != UDL_DUMP_INFO_ACK || header[1] > DUMP_INFO_MAX) {
+		fprintf(stderr, "bad crash info header 0x%x len 0x%x\n", header[0], header[1]);
+		return -1;
+	}
+
+	len = read(fd, info, header[1]);
+	if (len < 0) {
+		perror("crash info");
+		return -1;
+	}
+	print_crash_info(info, len);
+
+	return 0;
+}
+
+static void watch_status(int fd, const struct images *im)
 {
 	int last = -1000;
 	int i, status;
@@ -383,7 +479,11 @@ static void watch_status(int fd)
 		if (status != last)
 			printf("t=%2ds CP status %d\n", i, status);
 		last = status;
-		fflush(stdout);
+		if (status == STATE_CRASH_EXIT) {
+			if (!start_dump_bootloader(fd, im))
+				read_crash_info(fd);
+			return;
+		}
 		sleep(1);
 	}
 }
@@ -438,7 +538,7 @@ int main(int argc, char **argv)
 	}
 
 	printf("=== all images sent, bootup complete ===\n");
-	watch_status(fd);
+	watch_status(fd, &im);
 	close(fd);
 
 	return 0;
