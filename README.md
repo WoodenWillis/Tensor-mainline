@@ -2,7 +2,7 @@
 
 Mainline Linux kernel bring-up for the **Google Pixel 9 Pro ("caiman")**, built on the **Tensor G4 ("zumapro")** SoC.
 
-This is a hobby port on top of upstream Linux (currently based on **v7.4-rc3**). The goal is a phone that boots a normal Linux userland with display, touch, storage, USB and WiFi, using upstream drivers where they exist and small, upstreamable drivers where they don't. If it goes well, parts of it may be sent upstream.
+This is a hobby port on top of upstream Linux (currently based on **v7.4-rc5**). The goal is a phone that boots a normal Linux userland with display, touch, storage, USB and WiFi, using upstream drivers where they exist and small, upstreamable drivers where they don't. If it goes well, parts of it may be sent upstream.
 
 > **Status:** Expect rough edges, debug knobs and things that change from week to week.
 
