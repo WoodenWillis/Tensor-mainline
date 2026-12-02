@@ -229,6 +229,7 @@ static int acpm_clk_probe(struct platform_device *pdev)
 static const struct platform_device_id acpm_clk_id[] = {
 	{ .name = "exynos850-acpm-clk", (kernel_ulong_t)&acpm_clk_exynos850 },
 	{ .name = "gs101-acpm-clk", (kernel_ulong_t)&acpm_clk_gs101 },
+	{ .name = "zumapro-acpm-clk", (kernel_ulong_t)&acpm_clk_zumapro },
 	{ }
 };
 MODULE_DEVICE_TABLE(platform, acpm_clk_id);
