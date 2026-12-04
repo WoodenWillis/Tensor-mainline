@@ -83,7 +83,7 @@
 
 struct cm4_cmd {
 	u8 len;
-	u8 data[4];
+	u8 data[9];
 };
 
 struct zumapro_decon {
@@ -259,13 +259,24 @@ static int dsim_dcs_write(struct zumapro_decon *zd, const u8 *buf, size_t len)
 				  fifo & DSIM_FIFOCTRL_EMPTY_PH_SFR, 200, 100000);
 }
 
-static void cm4_set_refresh(struct zumapro_decon *zd, unsigned int hz)
+static void cm4_set_panel_feat(struct zumapro_decon *zd, u32 hz)
 {
 	const u8 rate = hz == 60 ? 0x01 : 0x00;
 	const struct cm4_cmd cmds[] = {
 		{ 3, { 0xf0, 0x5a, 0x5a } },
+		{ 2, { 0xb9, 0x51 } },
+		{ 4, { 0xb0, 0x00, 0x08, 0xb9 } },
+		{ 9, { 0xb9, 0x0b, 0x1e, 0x00, 0x1f, 0x0b, 0x1e, 0x00, 0x1f } },
 		{ 4, { 0xb0, 0x00, 0x02, 0xb9 } },
 		{ 2, { 0xb9, rate } },
+		{ 4, { 0xb0, 0x00, 0x01, 0xbd } },
+		{ 2, { 0xbd, 0x01 } },
+		{ 4, { 0xb0, 0x00, 0x10, 0xbd } },
+		{ 2, { 0xbd, 0x00 } },
+		{ 4, { 0xb0, 0x00, 0x82, 0xbd } },
+		{ 3, { 0xbd, 0x00, 0x00 } },
+		{ 4, { 0xb0, 0x00, 0x80, 0xbd } },
+		{ 2, { 0xbd, 0x16 } },
 		{ 2, { 0xbd, 0x21 } },
 		{ 2, { 0x60, rate } },
 		{ 2, { 0xf7, 0x0f } },
@@ -289,7 +300,7 @@ static void zumapro_decon_crtc_mode_set_nofb(struct drm_crtc *crtc)
 	struct zumapro_decon *zd = to_zumapro_decon(crtc->dev);
 
 	if (zd->dsim)
-		cm4_set_refresh(zd, drm_mode_vrefresh(&crtc->state->adjusted_mode));
+		cm4_set_panel_feat(zd, drm_mode_vrefresh(&crtc->state->adjusted_mode));
 }
 
 static void zumapro_decon_crtc_atomic_disable(struct drm_crtc *crtc,
