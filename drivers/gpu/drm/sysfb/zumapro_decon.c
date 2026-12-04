@@ -259,16 +259,17 @@ static int dsim_dcs_write(struct zumapro_decon *zd, const u8 *buf, size_t len)
 				  fifo & DSIM_FIFOCTRL_EMPTY_PH_SFR, 200, 100000);
 }
 
-static void cm4_set_panel_feat(struct zumapro_decon *zd, u32 hz)
+static void cm4_set_panel_feat(struct zumapro_decon *zd, u32 hz, bool vrr)
 {
-	const u8 rate = hz == 60 ? 0x01 : 0x00;
+	const u8 te_rate = hz == 60 ? 0x01 : 0x00;
+	const u8 freq = vrr ? 0x07 : te_rate;
 	const struct cm4_cmd cmds[] = {
 		{ 3, { 0xf0, 0x5a, 0x5a } },
 		{ 2, { 0xb9, 0x51 } },
 		{ 4, { 0xb0, 0x00, 0x08, 0xb9 } },
 		{ 9, { 0xb9, 0x0b, 0x1e, 0x00, 0x1f, 0x0b, 0x1e, 0x00, 0x1f } },
 		{ 4, { 0xb0, 0x00, 0x02, 0xb9 } },
-		{ 2, { 0xb9, rate } },
+		{ 2, { 0xb9, te_rate } },
 		{ 4, { 0xb0, 0x00, 0x01, 0xbd } },
 		{ 2, { 0xbd, 0x01 } },
 		{ 4, { 0xb0, 0x00, 0x10, 0xbd } },
@@ -278,7 +279,7 @@ static void cm4_set_panel_feat(struct zumapro_decon *zd, u32 hz)
 		{ 4, { 0xb0, 0x00, 0x80, 0xbd } },
 		{ 2, { 0xbd, 0x16 } },
 		{ 2, { 0xbd, 0x21 } },
-		{ 2, { 0x60, rate } },
+		{ 2, { 0x60, freq } },
 		{ 2, { 0xf7, 0x0f } },
 		{ 3, { 0xf0, 0xa5, 0xa5 } },
 	};
@@ -295,12 +296,19 @@ static void cm4_set_panel_feat(struct zumapro_decon *zd, u32 hz)
 	}
 }
 
-static void zumapro_decon_crtc_mode_set_nofb(struct drm_crtc *crtc)
+static void zumapro_decon_crtc_atomic_begin(struct drm_crtc *crtc,
+					    struct drm_atomic_commit *state)
 {
 	struct zumapro_decon *zd = to_zumapro_decon(crtc->dev);
+	const struct drm_crtc_state *old = drm_atomic_get_old_crtc_state(state, crtc);
+	const struct drm_crtc_state *new = drm_atomic_get_new_crtc_state(state, crtc);
 
-	if (zd->dsim)
-		cm4_set_panel_feat(zd, drm_mode_vrefresh(&crtc->state->adjusted_mode));
+	if (!zd->dsim || !new->active)
+		return;
+	if (!drm_atomic_crtc_needs_modeset(new) && old->vrr_enabled == new->vrr_enabled)
+		return;
+
+	cm4_set_panel_feat(zd, drm_mode_vrefresh(&new->adjusted_mode), new->vrr_enabled);
 }
 
 static void zumapro_decon_crtc_atomic_disable(struct drm_crtc *crtc,
@@ -419,7 +427,7 @@ static const struct drm_plane_funcs zumapro_decon_plane_funcs = {
 
 static const struct drm_crtc_helper_funcs zumapro_decon_crtc_helper_funcs = {
 	DRM_SYSFB_CRTC_HELPER_FUNCS,
-	.mode_set_nofb = zumapro_decon_crtc_mode_set_nofb,
+	.atomic_begin = zumapro_decon_crtc_atomic_begin,
 	.atomic_flush = drm_crtc_vblank_atomic_flush,
 	.atomic_enable = drm_crtc_vblank_atomic_enable,
 	.atomic_disable = zumapro_decon_crtc_atomic_disable,
@@ -595,6 +603,13 @@ static int zumapro_decon_init_modeset(struct zumapro_decon *zd)
 	ret = drm_connector_attach_encoder(&zd->connector, &zd->encoder);
 	if (ret)
 		return ret;
+
+	if (zd->dsim) {
+		ret = drm_connector_attach_vrr_capable_property(&zd->connector);
+		if (ret)
+			return ret;
+		drm_connector_set_vrr_capable_property(&zd->connector, true);
+	}
 
 	ret = drm_vblank_init(dev, 1);
 	if (ret)
