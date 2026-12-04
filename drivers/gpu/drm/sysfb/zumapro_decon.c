@@ -113,8 +113,7 @@ static bool decon_is_running(struct zumapro_decon *zd)
 	return readl(zd->decon + DECON_GLOBAL_CON) & DECON_GLOBAL_CON_RUN_STATUS;
 }
 
-/* TODO(will): re-mask the trigger at frame start so idle TEs don't refresh from memory. */
-static void decon_te_trigger(struct zumapro_decon *zd)
+static void decon_te_trigger_unmask(struct zumapro_decon *zd)
 {
 	u32 trig = readl(zd->decon + DECON_TRIG_CON);
 
@@ -122,6 +121,19 @@ static void decon_te_trigger(struct zumapro_decon *zd)
 		  DECON_TRIG_CON_HW_TRIG_MASK | DECON_TRIG_CON_HW_TRIG_SEL);
 	trig |= DECON_TRIG_CON_HW_TRIG_EN;
 	writel(trig, zd->decon + DECON_TRIG_CON);
+}
+
+static void decon_te_trigger_mask(struct zumapro_decon *zd)
+{
+	u32 trig = readl(zd->decon + DECON_TRIG_CON);
+
+	trig &= ~DECON_TRIG_CON_HW_TRIG_EN;
+	trig |= DECON_TRIG_CON_HW_TRIG_MASK;
+	writel(trig, zd->decon + DECON_TRIG_CON);
+}
+
+static void decon_shadow_update(struct zumapro_decon *zd)
+{
 	writel(DECON_SHD_REG_UP_REQ_GLOBAL | DECON_SHD_REG_UP_REQ_WINDOWS,
 	       zd->decon + DECON_SHD_REG_UP_REQ);
 }
@@ -135,7 +147,25 @@ static bool decon_update_is_pending(struct zumapro_decon *zd)
 static void decon_scan_from(struct zumapro_decon *zd, u32 base)
 {
 	writel(base, zd->rdma + RDMA_BASEADDR_P0);
-	decon_te_trigger(zd);
+	decon_shadow_update(zd);
+}
+
+static void decon_blank(struct zumapro_decon *zd)
+{
+	memset_io(zd->sysfb.fb_addr.vaddr_iomem, 0,
+		  zd->sysfb.fb_pitch * zd->sysfb.fb_mode.vdisplay);
+	decon_scan_from(zd, zd->abl_base);
+}
+
+static void decon_push_frame(struct zumapro_decon *zd)
+{
+	bool pending;
+
+	decon_te_trigger_unmask(zd);
+	if (read_poll_timeout(decon_update_is_pending, pending, !pending, 100, 100000,
+			      false, zd))
+		drm_err(&zd->sysfb.dev, "DECON0 shadow update timed out\n");
+	decon_te_trigger_mask(zd);
 }
 
 static void rdma_set_xrgb8888(struct zumapro_decon *zd)
@@ -179,13 +209,19 @@ static irqreturn_t decon_frame_start_irq(int irq, void *data)
 
 static int zumapro_decon_crtc_enable_vblank(struct drm_crtc *crtc)
 {
-	decon_frame_start_irq_unmask(to_zumapro_decon(crtc->dev));
+	struct zumapro_decon *zd = to_zumapro_decon(crtc->dev);
+
+	decon_frame_start_irq_unmask(zd);
+	decon_te_trigger_unmask(zd);
 	return 0;
 }
 
 static void zumapro_decon_crtc_disable_vblank(struct drm_crtc *crtc)
 {
-	decon_frame_start_irq_mask(to_zumapro_decon(crtc->dev));
+	struct zumapro_decon *zd = to_zumapro_decon(crtc->dev);
+
+	decon_te_trigger_mask(zd);
+	decon_frame_start_irq_mask(zd);
 }
 
 static void dsim_write_payload(struct zumapro_decon *zd, const u8 *buf, size_t len)
@@ -256,6 +292,19 @@ static void zumapro_decon_crtc_mode_set_nofb(struct drm_crtc *crtc)
 		cm4_set_refresh(zd, drm_mode_vrefresh(&crtc->state->adjusted_mode));
 }
 
+static void zumapro_decon_crtc_atomic_disable(struct drm_crtc *crtc,
+					      struct drm_atomic_commit *state)
+{
+	struct zumapro_decon *zd = to_zumapro_decon(crtc->dev);
+
+	drm_crtc_vblank_off(crtc);
+	if (drm_atomic_get_new_crtc_state(state, crtc)->active)
+		return;
+
+	decon_blank(zd);
+	decon_push_frame(zd);
+}
+
 /* panel-gs-cm4.c: DRM_MODE_TIMING(hz, 1280, 80, 24, 46, 2856, 12, 4, 28), 66 x 147 mm */
 #define CM4_MODE(hz, mode_type) \
 	.clock = 1430 * 2900 * (hz) / 1000, \
@@ -321,11 +370,7 @@ static int zumapro_decon_plane_atomic_check(struct drm_plane *plane,
 static void zumapro_decon_plane_atomic_disable(struct drm_plane *plane,
 					       struct drm_atomic_commit *state)
 {
-	struct zumapro_decon *zd = to_zumapro_decon(plane->dev);
-
-	memset_io(zd->sysfb.fb_addr.vaddr_iomem, 0,
-		  zd->sysfb.fb_pitch * zd->sysfb.fb_mode.vdisplay);
-	decon_scan_from(zd, zd->abl_base);
+	decon_blank(to_zumapro_decon(plane->dev));
 }
 
 static void zumapro_decon_plane_atomic_update(struct drm_plane *plane,
@@ -363,8 +408,10 @@ static const struct drm_plane_funcs zumapro_decon_plane_funcs = {
 
 static const struct drm_crtc_helper_funcs zumapro_decon_crtc_helper_funcs = {
 	DRM_SYSFB_CRTC_HELPER_FUNCS,
-	DRM_CRTC_HELPER_VBLANK_FUNCS,
 	.mode_set_nofb = zumapro_decon_crtc_mode_set_nofb,
+	.atomic_flush = drm_crtc_vblank_atomic_flush,
+	.atomic_enable = drm_crtc_vblank_atomic_enable,
+	.atomic_disable = zumapro_decon_crtc_atomic_disable,
 };
 
 static const struct drm_crtc_funcs zumapro_decon_crtc_funcs = {
@@ -483,6 +530,7 @@ static int zumapro_decon_request_irq(struct zumapro_decon *zd, struct platform_d
 	if (irq < 0)
 		return irq;
 
+	decon_te_trigger_mask(zd);
 	decon_frame_start_irq_mask(zd);
 	return devm_request_irq(&pdev->dev, irq, decon_frame_start_irq, 0, DRIVER_NAME, zd);
 }
@@ -540,6 +588,7 @@ static int zumapro_decon_init_modeset(struct zumapro_decon *zd)
 	ret = drm_vblank_init(dev, 1);
 	if (ret)
 		return ret;
+	dev->vblank_disable_immediate = true;
 
 	drm_mode_config_reset(dev);
 	return 0;
