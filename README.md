@@ -2,7 +2,7 @@
 
 Mainline Linux kernel bring-up for the **Google Pixel 9 Pro ("caiman")**, built on the **Tensor G4 ("zumapro")** SoC.
 
-This is a hobby port on top of upstream Linux (currently based on **v7.4-rc5**). The goal is a phone that boots a normal Linux userland with display, touch, storage, USB and WiFi, using upstream drivers where they exist and small, upstreamable drivers where they don't. If it goes well, parts of it may be sent upstream.
+This is a hobby port on top of upstream Linux (currently based on **v7.4-rc6**). The goal is a phone that boots a normal Linux userland with display, touch, storage, USB and WiFi, using upstream drivers where they exist and small, upstreamable drivers where they don't. If it goes well, parts of it may be sent upstream.
 
 > **Status:** Expect rough edges, debug knobs and things that change from week to week.
 
@@ -19,7 +19,7 @@ Flashing custom kernels can leave your phone unbootable until you reflash a stoc
 | CPU frequency scaling | 🎛 Working | ACPM DVFS |
 | Thermal | 🌡 Working | TMU zones for CPU and GPU |
 | UFS storage | 💾 Working | |
-| Display | 📱 Working | zumapro_decon |
+| Display | 📱 Working | zumapro_decon. 60 and 120 Hz, with variable refresh rate (VRR): a static screen sends no frames |
 | GPU (Mali-G715) | 📱 Working | Panthor|
 | Touchscreen (Synaptics S3908) | 👇 Working | TouchComm SPI driver |
 | USB | 📲 Working | Peripheral mode only, with USB gadget networking |
