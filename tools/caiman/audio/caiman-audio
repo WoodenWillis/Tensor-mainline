@@ -1,0 +1,65 @@
+#!/bin/bash
+# SPDX-License-Identifier: GPL-2.0-only
+set -euo pipefail
+
+CARD=Pro
+MODULES=/usr/lib/modules
+ANALOG_PCM_VOLUME=10
+DIGITAL_PCM_VOLUME=737
+
+die() {
+	echo "caiman-audio: $*" >&2
+	exit 1
+}
+
+load() {
+	[ -d "/sys/module/${1//-/_}" ] || insmod "$MODULES/$1.ko" || die "cannot load $1"
+}
+
+wait_for() {
+	local tries
+
+	for tries in {1..40}; do
+		"$@" && return
+		sleep 0.5
+	done
+	die "timed out: $*"
+}
+
+ctl() {
+	amixer -q -c "$CARD" cset name="$1" "$2" || die "cannot set '$1' to $2"
+}
+
+card_ready() {
+	amixer -c "$CARD" info > /dev/null 2>&1
+}
+
+tuning_loaded() {
+	dmesg | grep "cirrus/cs35l41-dsp1-spk-prot-caiman-$1\.bin" > /dev/null
+}
+
+speakers() {
+	ctl "Left Speaker Switch" "$1"
+	ctl "Right Speaker Switch" "$1"
+}
+
+setup_amp() {
+	ctl "$1 PCM Source" DSP
+	ctl "$1 DSP RX1 Source" ASPRX1
+	ctl "$1 DSP RX2 Source" ASPRX1
+	ctl "$1 Analog PCM Volume" "$ANALOG_PCM_VOLUME"
+	ctl "$1 Digital PCM Volume" "$DIGITAL_PCM_VOLUME"
+	ctl "$1 DSP1 Preload Switch" on
+}
+
+load aoc_boot
+load zumapro-aoc
+load zumapro-cs35l41
+wait_for card_ready
+udevadm settle
+speakers off
+setup_amp L
+setup_amp R
+wait_for tuning_loaded l
+wait_for tuning_loaded r
+speakers on

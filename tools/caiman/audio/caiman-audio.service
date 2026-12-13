@@ -1,0 +1,10 @@
+[Unit]
+Description=Start AoC audio and the CS35L41 speaker amplifiers
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/bin/caiman-audio
+
+[Install]
+WantedBy=multi-user.target
