@@ -362,7 +362,9 @@ static void s3c64xx_spi_set_cs(struct spi_device *spi, bool enable)
 
 	if (enable) {
 		if (!(sdd->port_conf->quirks & S3C64XX_SPI_QUIRK_CS_AUTO)) {
-			writel(0, sdd->regs + S3C64XX_SPI_CS_REG);
+			writel(spi_is_csgpiod(spi) ? S3C64XX_SPI_CS_SIG_INACT |
+			       S3C64XX_SPI_CS_AUTO | S3C64XX_SPI_CS_NSC_CNT_2 : 0,
+			       sdd->regs + S3C64XX_SPI_CS_REG);
 		} else {
 			u32 ssel = readl(sdd->regs + S3C64XX_SPI_CS_REG);
 
