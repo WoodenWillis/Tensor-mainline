@@ -1,0 +1,3 @@
+# SPDX-License-Identifier: GPL-2.0-only
+obj-m += aoc_boot.o
+aoc_boot-y := aoc_boot_main.o trusty_ql.o
