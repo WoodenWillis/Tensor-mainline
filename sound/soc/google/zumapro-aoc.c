@@ -36,7 +36,7 @@
 #define MESSAGE_MAX				128
 
 #define SINK_SPEAKER				0
-#define SOURCE_PLAYBACK0			0
+#define SOURCE_PLAYBACK1			1
 #define ENTRYPOINT_MODE_PLAYBACK		0
 #define PLAYBACK_WATERMARK_DEFAULT		48000
 #define WIDTH_16_BIT				1
@@ -266,7 +266,7 @@ static int aoc_command(struct zumapro_aoc *aoc, uint16_t id, struct cmd_hdr *hdr
 
 static int aoc_set_source(struct zumapro_aoc *aoc, bool on)
 {
-	struct cmd_audio_output_source cmd = { .source = SOURCE_PLAYBACK0, .on = on };
+	struct cmd_audio_output_source cmd = { .source = SOURCE_PLAYBACK1, .on = on };
 
 	return aoc_command(aoc, CMD_AUDIO_OUTPUT_SOURCE_ID, &cmd.parent, sizeof(cmd));
 }
@@ -274,7 +274,7 @@ static int aoc_set_source(struct zumapro_aoc *aoc, bool on)
 static int aoc_set_bind(struct zumapro_aoc *aoc, bool bind)
 {
 	struct cmd_audio_output_bind cmd = {
-		.src = SOURCE_PLAYBACK0,
+		.src = SOURCE_PLAYBACK1,
 		.dst = SINK_SPEAKER,
 		.bind = bind,
 	};
@@ -296,12 +296,12 @@ static int aoc_setup_endpoint(struct zumapro_aoc *aoc)
 		.bits = WIDTH_16_BIT,
 		.sr = SR_48KHZ,
 		.format = FRMT_FIXED_POINT,
-		.channel = SOURCE_PLAYBACK0,
+		.channel = SOURCE_PLAYBACK1,
 		.wraparound = 1,
 		.mode = ENTRYPOINT_MODE_PLAYBACK,
 	};
 	struct cmd_audio_output_ep_setup2 setup2 = {
-		.channel = SOURCE_PLAYBACK0,
+		.channel = SOURCE_PLAYBACK1,
 		.buffer_size = aoc->ring.size,
 		.period_size = aoc->period_bytes,
 		.mode = ENTRYPOINT_MODE_PLAYBACK,
@@ -487,7 +487,7 @@ static const struct snd_soc_component_driver aoc_component = {
 };
 
 static struct snd_soc_dai_driver aoc_dai = {
-	.name = "audio_playback0",
+	.name = "audio_playback1",
 	.playback = {
 		.stream_name = "TDM_0_RX",
 		.channels_min = PLAYBACK_CHANNELS,
@@ -546,7 +546,7 @@ static int open_services(struct zumapro_aoc *aoc)
 	if (!ret)
 		ret = open_queue(aoc, &aoc->ctl_down, "audio_output_control", AOC_DOWN);
 	if (!ret)
-		ret = open_queue(aoc, &aoc->ring, "audio_playback0", AOC_DOWN);
+		ret = open_queue(aoc, &aoc->ring, "audio_playback1", AOC_DOWN);
 	if (!ret && aoc->ring.size < 2 * PLAYBACK_PERIOD_BYTES_MAX)
 		ret = dev_err_probe(aoc->dev, -EINVAL, "playback ring is %u bytes\n",
 				    aoc->ring.size);
