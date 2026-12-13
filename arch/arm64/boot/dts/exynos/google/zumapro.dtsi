@@ -1045,6 +1045,12 @@
 		compatible = "google,zumapro-pinctrl";
 		reg = <0x0 0x154e0000 0x1000>;
 		status = "disabled";
+
+		wakeup-interrupt-controller {
+			compatible = "google,gs101-wakeup-eint",
+				     "samsung,exynos850-wakeup-eint",
+				     "samsung,exynos7-wakeup-eint";
+		};
 	};
 
 	pinctrl_gsacore0: pinctrl@16280000 {
