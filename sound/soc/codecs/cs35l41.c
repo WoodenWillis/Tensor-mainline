@@ -784,8 +784,8 @@ static int cs35l41_pcm_hw_params(struct snd_pcm_substream *substream,
 		return -EINVAL;
 	}
 
-	asp_wl = params_width(params);
-	asp_width = cs35l41->slot_width ?: asp_wl;
+	asp_width = cs35l41->slot_width ?: params_width(params);
+	asp_wl = cs35l41->slot_width ? min(asp_width, 24) : asp_width;
 
 	regmap_update_bits(cs35l41->regmap, CS35L41_GLOBAL_CLK_CTRL,
 			   CS35L41_GLOBAL_FS_MASK,
