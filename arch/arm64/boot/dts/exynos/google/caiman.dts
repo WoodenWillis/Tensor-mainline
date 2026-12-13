@@ -89,6 +89,19 @@
 		regulator-always-on;
 	};
 
+	sound {
+		compatible = "google,zumapro-cs35l41-sound";
+		model = "Pixel 9 Pro";
+
+		cpu {
+			sound-dai = <&aoc_audio>;
+		};
+
+		codec {
+			sound-dai = <&cs35l41_l 0>, <&cs35l41_r 0>;
+		};
+	};
+
 	wlan {
 		compatible = "android,bcmdhd_wlan";
 		wl_reg_on-gpios = <&gph3 4 GPIO_ACTIVE_HIGH>;
@@ -96,6 +109,10 @@
 		ch-num = <1>;
 		status = "okay";
 	};
+};
+
+&aoc_audio {
+	status = "okay";
 };
 
 &decon0 {
@@ -223,6 +240,7 @@
 		cirrus,boost-peak-milliamp = <3500>;
 		cirrus,gpio2-output-enable;
 		cirrus,gpio2-src-select = <4>;
+		cirrus,subsystem-id = "caiman";
 
 		controller-data {
 			samsung,spi-feedback-delay = <1>;
@@ -248,6 +266,7 @@
 		cirrus,boost-peak-milliamp = <3500>;
 		cirrus,gpio2-output-enable;
 		cirrus,gpio2-src-select = <4>;
+		cirrus,subsystem-id = "caiman";
 
 		controller-data {
 			samsung,spi-feedback-delay = <1>;

@@ -711,6 +711,14 @@
 		#mbox-cells = <0>;
 	};
 
+	aoc_audio: audio@15220000 {
+		compatible = "google,zumapro-aoc-audio";
+		reg = <0x0 0x15220000 0x1000>;
+		memory-region = <&aoc_reserve>;
+		#sound-dai-cells = <0>;
+		status = "disabled";
+	};
+
 	pmu_system_controller: system-controller@15460000 {
 		compatible = "google,zumapro-pmu";
 		reg = <0x0 0x15460000 0x10000>;
@@ -770,7 +778,7 @@
 			no-map;
 		};
 
-		aoc@94000000 {
+		aoc_reserve: aoc@94000000 {
 			reg = <0x0 0x94000000 0x3000000>;
 			no-map;
 		};
