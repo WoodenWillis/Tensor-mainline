@@ -26,7 +26,7 @@ Flashing custom kernels can leave your phone unbootable until you reflash a stoc
 | Battery fuel gauge (MAX77779) | 🔋 Working |  |
 | PCIe | 🚄 Working | A new Tensor G4 root complex driver. Runtime suspend and link-down recovery are not done yet |
 | WiFi (BCM4390) | 🛜 Working | Uses Broadcom's out-of-tree `bcmdhd` driver. Supports monitor mode. |
-| Speakers (2x CS35L41) | 🔊 Working | Stereo playback through the AoC audio processor, with Cirrus speaker protection. Works with PipeWire. Gain is kept below stock, and AoC doesn't sleep yet |
+| Speakers (2x CS35L41) | 🔊 Working | Stereo playback through the AoC audio processor, with Cirrus speaker protection. Works with PipeWire. |
 | Modem, microphones, cameras, Bluetooth, NFC | 🛠️ In Progress | |
 
 ## Building
