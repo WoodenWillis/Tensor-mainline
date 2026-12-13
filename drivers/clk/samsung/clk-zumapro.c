@@ -583,23 +583,29 @@ CLK_OF_DECLARE(zumapro_cmu_hsi2, "google,zumapro-cmu-hsi2",
 #define CLK_CON_MUX_MUX_CLK_HSI0_NOC					0x1000
 #define CLK_CON_MUX_MUX_CLK_HSI0_USB20_REF				0x1004
 #define CLK_CON_MUX_MUX_CLK_HSI0_USB32DRD				0x1008
+#define CLK_CON_MUX_MUX_CLK_HSI0_USI1					0x1018
 #define CLK_CON_MUX_MUX_CLK_HSI0_USI2					0x101c
 #define CLK_CON_DIV_DIV_CLK_HSI0_USB					0x1804
 #define CLK_CON_DIV_DIV_CLK_HSI0_USB32DRD				0x1808
 #define CLK_CON_DIV_DIV_CLK_HSI0_EUSB					0x180c
+#define CLK_CON_DIV_DIV_CLK_HSI0_USI1					0x1818
 #define CLK_CON_DIV_DIV_CLK_HSI0_USI2					0x181c
 #define CLK_CON_GAT_CLK_BLK_HSI0_UID_AD_APB_EUSBPHY_HSI0_IPCLKPORT_PCLKM	0x2004
 #define CLK_CON_GAT_GOUT_BLK_HSI0_UID_SYSREG_HSI0_IPCLKPORT_PCLK	0x208c
 #define CLK_CON_GAT_GOUT_BLK_HSI0_UID_USB32DRD_IPCLKPORT_I_USBSUBCTL_APB_PCLK	0x20a0
 #define CLK_CON_GAT_GOUT_BLK_HSI0_UID_USB32DRD_IPCLKPORT_I_USBLINK_ACLK	0x20a4
 #define CLK_CON_GAT_GOUT_BLK_HSI0_UID_USB32DRD_IPCLKPORT_I_USB32DRD_REF_CLK_40	0x20ac
+#define CLK_CON_GAT_CLK_BLK_HSI0_UID_RSTNSYNC_CLK_HSI0_USI1_IPCLKPORT_CLK	0x20b0
 #define CLK_CON_GAT_GOUT_BLK_HSI0_UID_USB32DRD_IPCLKPORT_I_EUSB_CTRL_PCLK	0x20b8
 #define CLK_CON_GAT_CLK_BLK_HSI0_UID_RSTNSYNC_CLK_HSI0_USI2_IPCLKPORT_CLK	0x20bc
 #define CLK_CON_GAT_CLK_BLK_HSI0_UID_USB32DRD_IPCLKPORT_I_EUSB_APB_CLK	0x20d8
 #define CLK_CON_GAT_CLK_BLK_HSI0_UID_USB32DRD_IPCLKPORT_I_EUSB_PHY_REFCLK_26	0x20dc
 #define CLK_CON_GAT_CLK_BLK_HSI0_UID_USB32DRD_IPCLKPORT_I_USB32DRD_SUSPEND_CLK_26	0x20e4
+#define CLK_CON_GAT_CLK_BLK_HSI0_UID_USI1_HSI0_IPCLKPORT_IPCLK		0x20f4
+#define CLK_CON_GAT_CLK_BLK_HSI0_UID_USI1_HSI0_IPCLKPORT_PCLK		0x20f8
 #define CLK_CON_GAT_CLK_BLK_HSI0_UID_USI2_HSI0_IPCLKPORT_IPCLK		0x20fc
 #define CLK_CON_GAT_CLK_BLK_HSI0_UID_USI2_HSI0_IPCLKPORT_PCLK		0x2100
+#define CLK_CON_GAT_GATE_CLK_HSI0_USI1					0x211c
 #define CLK_CON_GAT_GATE_CLK_HSI0_USI2					0x2120
 
 static const unsigned long hsi0_clk_regs[] __initconst = {
@@ -615,10 +621,12 @@ static const unsigned long hsi0_clk_regs[] __initconst = {
 	CLK_CON_MUX_MUX_CLK_HSI0_NOC,
 	CLK_CON_MUX_MUX_CLK_HSI0_USB20_REF,
 	CLK_CON_MUX_MUX_CLK_HSI0_USB32DRD,
+	CLK_CON_MUX_MUX_CLK_HSI0_USI1,
 	CLK_CON_MUX_MUX_CLK_HSI0_USI2,
 	CLK_CON_DIV_DIV_CLK_HSI0_USB,
 	CLK_CON_DIV_DIV_CLK_HSI0_USB32DRD,
 	CLK_CON_DIV_DIV_CLK_HSI0_EUSB,
+	CLK_CON_DIV_DIV_CLK_HSI0_USI1,
 	CLK_CON_DIV_DIV_CLK_HSI0_USI2,
 	CLK_CON_GAT_CLK_BLK_HSI0_UID_AD_APB_EUSBPHY_HSI0_IPCLKPORT_PCLKM,
 	CLK_CON_GAT_GOUT_BLK_HSI0_UID_SYSREG_HSI0_IPCLKPORT_PCLK,
@@ -629,9 +637,13 @@ static const unsigned long hsi0_clk_regs[] __initconst = {
 	CLK_CON_GAT_CLK_BLK_HSI0_UID_USB32DRD_IPCLKPORT_I_EUSB_APB_CLK,
 	CLK_CON_GAT_CLK_BLK_HSI0_UID_USB32DRD_IPCLKPORT_I_EUSB_PHY_REFCLK_26,
 	CLK_CON_GAT_CLK_BLK_HSI0_UID_USB32DRD_IPCLKPORT_I_USB32DRD_SUSPEND_CLK_26,
+	CLK_CON_GAT_CLK_BLK_HSI0_UID_RSTNSYNC_CLK_HSI0_USI1_IPCLKPORT_CLK,
 	CLK_CON_GAT_CLK_BLK_HSI0_UID_RSTNSYNC_CLK_HSI0_USI2_IPCLKPORT_CLK,
+	CLK_CON_GAT_CLK_BLK_HSI0_UID_USI1_HSI0_IPCLKPORT_IPCLK,
+	CLK_CON_GAT_CLK_BLK_HSI0_UID_USI1_HSI0_IPCLKPORT_PCLK,
 	CLK_CON_GAT_CLK_BLK_HSI0_UID_USI2_HSI0_IPCLKPORT_IPCLK,
 	CLK_CON_GAT_CLK_BLK_HSI0_UID_USI2_HSI0_IPCLKPORT_PCLK,
+	CLK_CON_GAT_GATE_CLK_HSI0_USI1,
 	CLK_CON_GAT_GATE_CLK_HSI0_USI2,
 };
 
@@ -639,6 +651,7 @@ PNAME(mout_hsi0_alt_user_p) = { "oscclk", "clk_hsi0_alt" };
 PNAME(mout_hsi0_noc_user_p) = { "oscclk", "dout_cmu_hsi0_noc" };
 PNAME(mout_hsi0_peri_user_p) = { "oscclk", "dout_cmu_hsi0_peri" };
 PNAME(mout_hsi0_noc_p) = { "mout_hsi0_noc_user", "mout_hsi0_alt_user" };
+PNAME(mout_hsi0_usi1_p) = { "mout_hsi0_peri_user", "oscclk" };
 PNAME(mout_hsi0_usi2_p) = { "mout_hsi0_peri_user", "oscclk" };
 PNAME(mout_hsi0_tcxo_user_p) = { "oscclk", "tcxo_hsi1_hsi0" };
 PNAME(mout_hsi0_usb20_user_p) = { "oscclk", "usb20phy_phy_clock" };
@@ -661,6 +674,8 @@ static const struct samsung_mux_clock hsi0_mux_clks[] __initconst = {
 	    PLL_CON0_MUX_CLKCMU_HSI0_PERI_USER, 4, 1),
 	MUX(CLK_MOUT_HSI0_NOC, "mout_hsi0_noc", mout_hsi0_noc_p,
 	    CLK_CON_MUX_MUX_CLK_HSI0_NOC, 0, 1),
+	MUX(CLK_MOUT_HSI0_USI1, "mout_hsi0_usi1", mout_hsi0_usi1_p,
+	    CLK_CON_MUX_MUX_CLK_HSI0_USI1, 0, 1),
 	MUX(CLK_MOUT_HSI0_USI2, "mout_hsi0_usi2", mout_hsi0_usi2_p,
 	    CLK_CON_MUX_MUX_CLK_HSI0_USI2, 0, 1),
 	MUX(CLK_MOUT_HSI0_TCXO_USER, "mout_hsi0_tcxo_user", mout_hsi0_tcxo_user_p,
@@ -676,6 +691,8 @@ static const struct samsung_mux_clock hsi0_mux_clks[] __initconst = {
 };
 
 static const struct samsung_div_clock hsi0_div_clks[] __initconst = {
+	DIV(CLK_DOUT_HSI0_USI1, "dout_hsi0_usi1", "gout_hsi0_usi1",
+	    CLK_CON_DIV_DIV_CLK_HSI0_USI1, 0, 4),
 	DIV(CLK_DOUT_HSI0_USI2, "dout_hsi0_usi2", "gout_hsi0_usi2",
 	    CLK_CON_DIV_DIV_CLK_HSI0_USI2, 0, 4),
 	DIV(CLK_DOUT_HSI0_USB, "dout_hsi0_usb", "fout_usb_pll",
@@ -687,6 +704,17 @@ static const struct samsung_div_clock hsi0_div_clks[] __initconst = {
 };
 
 static const struct samsung_gate_clock hsi0_gate_clks[] __initconst = {
+	GATE(CLK_GOUT_HSI0_USI1, "gout_hsi0_usi1", "mout_hsi0_usi1",
+	     CLK_CON_GAT_GATE_CLK_HSI0_USI1, 21, 0, 0),
+	GATE(CLK_GOUT_HSI0_USI1_IPCLK, "gout_hsi0_usi1_ipclk", "dout_hsi0_usi1",
+	     CLK_CON_GAT_CLK_BLK_HSI0_UID_USI1_HSI0_IPCLKPORT_IPCLK,
+	     21, CLK_SET_RATE_PARENT, 0),
+	GATE(CLK_GOUT_HSI0_USI1_PCLK, "gout_hsi0_usi1_pclk", "mout_hsi0_noc",
+	     CLK_CON_GAT_CLK_BLK_HSI0_UID_USI1_HSI0_IPCLKPORT_PCLK, 21, 0, 0),
+	GATE(CLK_GOUT_HSI0_RSTNSYNC_CLK_USI1, "gout_hsi0_rstnsync_clk_usi1",
+	     "dout_hsi0_usi1",
+	     CLK_CON_GAT_CLK_BLK_HSI0_UID_RSTNSYNC_CLK_HSI0_USI1_IPCLKPORT_CLK,
+	     21, CLK_IGNORE_UNUSED, 0),
 	GATE(CLK_GOUT_HSI0_USI2, "gout_hsi0_usi2", "mout_hsi0_usi2",
 	     CLK_CON_GAT_GATE_CLK_HSI0_USI2, 21, 0, 0),
 	GATE(CLK_GOUT_HSI0_USI2_IPCLK, "gout_hsi0_usi2_ipclk", "dout_hsi0_usi2",
