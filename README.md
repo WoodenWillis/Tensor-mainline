@@ -4,10 +4,6 @@ Mainline Linux kernel bring-up for the **Google Pixel 9 Pro ("caiman")**, built 
 
 This is a hobby port on top of upstream Linux (currently based on **v7.4-rc6**). The goal is a phone that boots a normal Linux userland with display, touch, storage, USB, WiFi and sound, using upstream drivers where they exist and small, upstreamable drivers where they don't. If it goes well, parts of it may be sent upstream.
 
-> **Status:** Expect rough edges, debug knobs and things that change from week to week.
-
-Flashing custom kernels can leave your phone unbootable until you reflash a stock image. You do this at your own risk.
-
 ## Hardware status
 
 | Area | Status | Notes |
