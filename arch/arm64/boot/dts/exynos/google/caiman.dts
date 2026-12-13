@@ -73,6 +73,22 @@
 		enable-active-high;
 	};
 
+	cs35l41_va: regulator-cs35l41-va {
+		compatible = "regulator-fixed";
+		regulator-name = "cs35l41-va";
+		regulator-min-microvolt = <1800000>;
+		regulator-max-microvolt = <1800000>;
+		regulator-always-on;
+	};
+
+	cs35l41_vp: regulator-cs35l41-vp {
+		compatible = "regulator-fixed";
+		regulator-name = "cs35l41-vp";
+		regulator-min-microvolt = <4200000>;
+		regulator-max-microvolt = <4200000>;
+		regulator-always-on;
+	};
+
 	wlan {
 		compatible = "android,bcmdhd_wlan";
 		wl_reg_on-gpios = <&gph3 4 GPIO_ACTIVE_HIGH>;
@@ -116,6 +132,12 @@
 		samsung,pin-drv = <GS101_PIN_DRV_2_5_MA>;
 	};
 
+	cs35l41_r_irq: cs35l41-r-irq-pins {
+		samsung,pins = "gpa7-2";
+		samsung,pin-function = <GS101_PIN_FUNC_EINT>;
+		samsung,pin-pud = <GS101_PIN_PULL_NONE>;
+	};
+
 	key_voldown: key-voldown-pins {
 		samsung,pins = "gpa4-1";
 		samsung,pin-function = <GS101_PIN_FUNC_EINT>;
@@ -137,6 +159,28 @@
 
 &pinctrl_far_alive {
 	status = "okay";
+
+	cs35l41_l_irq: cs35l41-l-irq-pins {
+		samsung,pins = "gpa5-5";
+		samsung,pin-function = <GS101_PIN_FUNC_EINT>;
+		samsung,pin-pud = <GS101_PIN_PULL_NONE>;
+	};
+};
+
+&pinctrl_hsi1 {
+	cs35l41_r_reset: cs35l41-r-reset-pins {
+		samsung,pins = "gph2-1";
+		samsung,pin-function = <GS101_PIN_FUNC_OUTPUT>;
+		samsung,pin-pud = <GS101_PIN_PULL_NONE>;
+	};
+};
+
+&pinctrl_peric0 {
+	cs35l41_l_reset: cs35l41-l-reset-pins {
+		samsung,pins = "gpp6-3";
+		samsung,pin-function = <GS101_PIN_FUNC_OUTPUT>;
+		samsung,pin-pud = <GS101_PIN_PULL_NONE>;
+	};
 };
 
 &s2mpg14_pmic {
@@ -151,6 +195,62 @@
 			regulator-name = "L25M_TSP_DVDD";
 			regulator-min-microvolt = <1800000>;
 			regulator-max-microvolt = <1800000>;
+		};
+	};
+};
+
+&spi_19 {
+	cs-gpios = <0>, <&gpn1 0 GPIO_ACTIVE_LOW>;
+	num-cs = <2>;
+	status = "okay";
+
+	cs35l41_l: speaker-amp@0 {
+		compatible = "cirrus,cs35l41";
+		reg = <0>;
+		#sound-dai-cells = <1>;
+		pinctrl-0 = <&cs35l41_l_irq>, <&cs35l41_l_reset>;
+		pinctrl-names = "default";
+		interrupt-parent = <&gpa5>;
+		interrupts = <5 IRQ_TYPE_LEVEL_LOW>;
+		reset-gpios = <&gpp6 3 GPIO_ACTIVE_HIGH>;
+		sound-name-prefix = "L";
+		spi-max-frequency = <25000000>;
+		VA-supply = <&cs35l41_va>;
+		VP-supply = <&cs35l41_vp>;
+		cirrus,asp-sdout-hiz = <3>;
+		cirrus,boost-cap-microfarad = <4>;
+		cirrus,boost-ind-nanohenry = <1000>;
+		cirrus,boost-peak-milliamp = <3500>;
+		cirrus,gpio2-output-enable;
+		cirrus,gpio2-src-select = <4>;
+
+		controller-data {
+			samsung,spi-feedback-delay = <1>;
+		};
+	};
+
+	cs35l41_r: speaker-amp@1 {
+		compatible = "cirrus,cs35l41";
+		reg = <1>;
+		#sound-dai-cells = <1>;
+		pinctrl-0 = <&cs35l41_r_irq>, <&cs35l41_r_reset>;
+		pinctrl-names = "default";
+		interrupt-parent = <&gpa7>;
+		interrupts = <2 IRQ_TYPE_LEVEL_LOW>;
+		reset-gpios = <&gph2 1 GPIO_ACTIVE_HIGH>;
+		sound-name-prefix = "R";
+		spi-max-frequency = <25000000>;
+		VA-supply = <&cs35l41_va>;
+		VP-supply = <&cs35l41_vp>;
+		cirrus,asp-sdout-hiz = <3>;
+		cirrus,boost-cap-microfarad = <4>;
+		cirrus,boost-ind-nanohenry = <1000>;
+		cirrus,boost-peak-milliamp = <3500>;
+		cirrus,gpio2-output-enable;
+		cirrus,gpio2-src-select = <4>;
+
+		controller-data {
+			samsung,spi-feedback-delay = <1>;
 		};
 	};
 };
@@ -200,6 +300,13 @@
 };
 
 &usb_hsphy {
+	status = "okay";
+};
+
+&usi1_hsi0 {
+	assigned-clocks = <&cmu_hsi0 CLK_MOUT_HSI0_USI1>;
+	assigned-clock-parents = <&ext_24_5m>;
+	samsung,mode = <USI_MODE_SPI>;
 	status = "okay";
 };
 
