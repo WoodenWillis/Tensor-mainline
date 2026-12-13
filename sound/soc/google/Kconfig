@@ -6,4 +6,19 @@ config SND_SOC_CHV3_I2S
 	help
 	  Enable support for the Google Chameleon v3 I2S device.
 
+config SND_SOC_ZUMAPRO_AOC
+	tristate "Google zumapro AoC audio"
+	depends on ARCH_EXYNOS || COMPILE_TEST
+	depends on OF_RESERVED_MEM
+	help
+	  Speaker playback through the Always-on Compute (AoC) processor of
+	  the Google Tensor G4 (zumapro).
+
+config SND_SOC_ZUMAPRO_CS35L41
+	tristate "Google zumapro sound card with CS35L41 amplifiers"
+	depends on SND_SOC_ZUMAPRO_AOC && SND_SOC_CS35L41
+	help
+	  Sound card for Google zumapro phones with two Cirrus Logic CS35L41
+	  speaker amplifiers, such as the Pixel 9 Pro (caiman).
+
 endmenu
