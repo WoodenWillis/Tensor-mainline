@@ -455,7 +455,8 @@ static snd_pcm_uframes_t aoc_pcm_pointer(struct snd_soc_component *component,
 
 static const struct snd_pcm_hardware aoc_pcm_hardware = {
 	.info = SNDRV_PCM_INFO_INTERLEAVED | SNDRV_PCM_INFO_MMAP | SNDRV_PCM_INFO_MMAP_VALID |
-		SNDRV_PCM_INFO_BLOCK_TRANSFER | SNDRV_PCM_INFO_SYNC_APPLPTR,
+		SNDRV_PCM_INFO_BLOCK_TRANSFER | SNDRV_PCM_INFO_BATCH |
+		SNDRV_PCM_INFO_SYNC_APPLPTR | SNDRV_PCM_INFO_NO_REWINDS,
 	.period_bytes_min = PLAYBACK_PERIOD_BYTES_MIN,
 	.period_bytes_max = PLAYBACK_PERIOD_BYTES_MAX,
 	.periods_min = 2,
