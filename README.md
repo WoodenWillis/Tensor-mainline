@@ -2,7 +2,7 @@
 
 Mainline Linux kernel bring-up for the **Google Pixel 9 Pro ("caiman")**, built on the **Tensor G4 ("zumapro")** SoC.
 
-This is a hobby port on top of upstream Linux (currently based on **v7.4-rc6**). The goal is a phone that boots a normal Linux userland with display, touch, storage, USB and WiFi, using upstream drivers where they exist and small, upstreamable drivers where they don't. If it goes well, parts of it may be sent upstream.
+This is a hobby port on top of upstream Linux (currently based on **v7.4-rc6**). The goal is a phone that boots a normal Linux userland with display, touch, storage, USB, WiFi and sound, using upstream drivers where they exist and small, upstreamable drivers where they don't. If it goes well, parts of it may be sent upstream.
 
 > **Status:** Expect rough edges, debug knobs and things that change from week to week.
 
@@ -26,7 +26,8 @@ Flashing custom kernels can leave your phone unbootable until you reflash a stoc
 | Battery fuel gauge (MAX77779) | 🔋 Working |  |
 | PCIe | 🚄 Working | A new Tensor G4 root complex driver. Runtime suspend and link-down recovery are not done yet |
 | WiFi (BCM4390) | 🛜 Working | Uses Broadcom's out-of-tree `bcmdhd` driver. Supports monitor mode. |
-| Modem, audio, cameras, Bluetooth, NFC | 🛠️ In Progress | |
+| Speakers (2x CS35L41) | 🔊 Working | Stereo playback through the AoC audio processor, with Cirrus speaker protection. Works with PipeWire. Gain is kept below stock, and AoC doesn't sleep yet |
+| Modem, microphones, cameras, Bluetooth, NFC | 🛠️ In Progress | |
 
 ## Building
 
@@ -37,7 +38,7 @@ git clone -b Sovereign https://github.com/WoodenWillis/Tensor-mainline.git
 cd Tensor-mainline
 
 make ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- caiman_defconfig
-make ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- -j"$(nproc)" Image dtbs
+make ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- -j"$(nproc)" Image dtbs modules
 ```
 
 This produces:
@@ -64,6 +65,36 @@ make -C tools/caiman/bcmdhd KERNEL_SRC="$PWD" ARCH=arm64 CROSS_COMPILE=aarch64-l
 
 The kernel is built without `MODVERSIONS`, so rebuild the module after any kernel config change. The driver also needs the BCM4390 firmware and NVRAM files from the stock Pixel image. They aren't included here.
 
+### Sound
+
+The speakers hang off AoC, Google's always-on audio processor. The sound drivers are in the kernel tree and build with `modules`. AoC itself is started by a small out-of-tree module:
+
+```sh
+make ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- M=tools/caiman/aoc_boot modules
+```
+
+Copy these to the phone:
+
+| From | To |
+|---|---|
+| `tools/caiman/aoc_boot/aoc_boot.ko`, `sound/soc/google/zumapro-aoc.ko`, `sound/soc/google/zumapro-cs35l41.ko` | `/usr/lib/modules/` |
+| `tools/caiman/audio/caiman-audio` | `/usr/local/bin/` |
+| `tools/caiman/audio/caiman-audio.service` | `/etc/systemd/system/` |
+| `tools/caiman/audio/Pixel_9_Pro/` | `/usr/share/alsa/ucm2/conf.d/` |
+
+The firmware comes from `/vendor/firmware` in the stock Pixel image and isn't included here. The amplifier files need new names:
+
+| Stock file | On the phone |
+|---|---|
+| `aoc.bin` | `/lib/firmware/aoc.bin` |
+| `cs35l41-dsp1-spk-prot.wmfw` | `/lib/firmware/cirrus/cs35l41-dsp1-spk-prot-caiman.wmfw` |
+| `cs35l41-dsp1-spk-prot.bin` | `/lib/firmware/cirrus/cs35l41-dsp1-spk-prot-caiman-l.bin` |
+| `R-cs35l41-dsp1-spk-prot.bin` | `/lib/firmware/cirrus/cs35l41-dsp1-spk-prot-caiman-r.bin` |
+
+Then install `alsa-utils` and PipeWire, and run `systemctl enable --now caiman-audio`.
+
+> **Warning:** The amplifiers start with speaker protection bypassed. Don't turn the speaker switches on by hand or raise the amplifier gains: that can damage the speakers. The service only turns them on once both amplifiers have loaded the protection firmware.
+
 ## Layout
 
 New code :
@@ -78,9 +109,13 @@ New code :
 - GPU DVFS domain: `drivers/pmdomain/samsung/zumapro-gpu-dvfs.c`
 - Fuel gauge: `drivers/power/supply/max77779_fg.c`
 - Thermal: `drivers/thermal/samsung/acpm-tmu.c`
+- Sound: `sound/soc/google/` (`zumapro-aoc.c`, `zumapro-cs35l41.c`)
+- AoC boot (out-of-tree module): `tools/caiman/aoc_boot/`
+- Sound service and ALSA profile: `tools/caiman/audio/`
+- Slot switch and reboot to the bootloader from Linux: `tools/caiman/reboot-to/`
 - WiFi (out-of-tree module): `tools/caiman/bcmdhd/`
 
-Device tree bindings for all of the above are in `Documentation/devicetree/bindings/`.
+Device tree bindings are in `Documentation/devicetree/bindings/`, except for the sound nodes, which don't have any yet.
 
 ## Credits
 
