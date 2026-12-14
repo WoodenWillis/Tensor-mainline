@@ -117,8 +117,7 @@ Device tree bindings are in `Documentation/devicetree/bindings/`, except for the
 
 - The upstream Linux community, and especially the people behind the **Google Tensor GS101 (Pixel 6)** mainline work. A lot of this port builds directly on that.
 - **Tudor Ambarus (Linaro)** for the GS101 ACPM TMU thermal driver this port carries and extends.
-- **Broadcom and Google** for the `bcmdhd` WiFi driver, which is GPL-2.0 licensed and carried here with its original notices.
-- Samsung and Google, whose GPL-licensed downstream sources helped with register layouts. Their copyright notices are kept in the files that derive from them.
+- **OxDA** for the USB-Cereal dongle. This project would not exist without it.
 
 ## License
 
