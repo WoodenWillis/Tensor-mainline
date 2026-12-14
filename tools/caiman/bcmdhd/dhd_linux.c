@@ -5737,7 +5737,9 @@ static const struct net_device_ops netdev_monitor_ops =
 	.ndo_open = dhd_monitor_open,
 	.ndo_stop = dhd_monitor_stop,
 #endif /* WL_CFG80211_MONITOR */
+#if (LINUX_VERSION_CODE < KERNEL_VERSION(5, 15, 0))
 	.ndo_do_ioctl = dhd_monitor_ioctl
+#endif /* LINUX_VERSION_CODE < KERNEL_VERSION(5, 15, 0) */
 };
 
 static void

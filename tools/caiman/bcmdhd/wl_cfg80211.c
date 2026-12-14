@@ -12576,20 +12576,23 @@ static int wl_op_get_tx_power(struct wiphy *wiphy, struct wireless_dev *wdev,
 { return wl_cfg80211_get_tx_power(wiphy, wdev, dbm); }
 
 static int wl_op_add_key(struct wiphy *wiphy, struct wireless_dev *wdev,
-	int link_id, u8 key_idx, bool pairwise, const u8 *mac_addr,
+	int link_id, u8 key_idx, enum nl80211_key_type type, const u8 *mac_addr,
 	struct key_params *params)
-{ return wl_cfg80211_add_key(wiphy, wdev->netdev, link_id, key_idx, pairwise,
+{ return wl_cfg80211_add_key(wiphy, wdev->netdev, link_id, key_idx,
+	type == NL80211_KEYTYPE_PAIRWISE,
 	mac_addr, params); }
 
 static int wl_op_del_key(struct wiphy *wiphy, struct wireless_dev *wdev,
-	int link_id, u8 key_idx, bool pairwise, const u8 *mac_addr)
-{ return wl_cfg80211_del_key(wiphy, wdev->netdev, link_id, key_idx, pairwise,
+	int link_id, u8 key_idx, enum nl80211_key_type type, const u8 *mac_addr)
+{ return wl_cfg80211_del_key(wiphy, wdev->netdev, link_id, key_idx,
+	type == NL80211_KEYTYPE_PAIRWISE,
 	mac_addr); }
 
 static int wl_op_get_key(struct wiphy *wiphy, struct wireless_dev *wdev,
-	int link_id, u8 key_idx, bool pairwise, const u8 *mac_addr, void *cookie,
+	int link_id, u8 key_idx, enum nl80211_key_type type, const u8 *mac_addr, void *cookie,
 	void (*callback)(void *cookie, struct key_params *params))
-{ return wl_cfg80211_get_key(wiphy, wdev->netdev, link_id, key_idx, pairwise,
+{ return wl_cfg80211_get_key(wiphy, wdev->netdev, link_id, key_idx,
+	type == NL80211_KEYTYPE_PAIRWISE,
 	mac_addr, cookie, callback); }
 
 static int wl_op_config_default_mgmt_key(struct wiphy *wiphy,
