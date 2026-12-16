@@ -117,7 +117,7 @@ Device tree bindings are in `Documentation/devicetree/bindings/`, except for the
 
 - The upstream Linux community, and especially the people behind the **Google Tensor GS101 (Pixel 6)** mainline work. A lot of this port builds directly on that.
 - **Tudor Ambarus (Linaro)** for the GS101 ACPM TMU thermal driver this port carries and extends.
-- [https://github.com/oxda](**OxDA**) for the [https://github.com/oxda/usb-cereal](usb-cereal) dongle. This project would not exist without it.
+- [**0xDA**](https://github.com/oxda) for the [usb-cereal](https://github.com/oxda/usb-cereal) dongle. This project would not exist without it.
 
 ## License
 
