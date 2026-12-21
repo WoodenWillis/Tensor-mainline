@@ -390,8 +390,8 @@ static void zumapro_pcie_phy_config(struct zumapro_pcie *zp)
 	cdr = zumapro_pcie_poll_bit(lane, PCIE_PHY_CDR_LOCK, CDR_LOCK_BIT);
 	oc = zumapro_pcie_poll_bit(lane, PCIE_PHY_OC_DONE, OC_DONE_BIT);
 
-	dev_info(dev, "phy locks: extpll=%d pll=%d cdr=%d oc=%d\n",
-		 extpll, pll, cdr, oc);
+	dev_dbg(dev, "phy locks: extpll=%d pll=%d cdr=%d oc=%d\n",
+		extpll, pll, cdr, oc);
 
 	if (two_lane) {
 		val = readl(udbg + PCIE_UDBG_EXTPLL_2L_CTRL) | EXTPLL_2L_L2_CLK_GATE;
@@ -600,8 +600,8 @@ static int zumapro_pcie_start_link(struct dw_pcie *pci)
 			break;
 	}
 
-	dev_info(pci->dev, "ltssm after enable: 0x%02x pcs_pm=0x%08x\n",
-		 val, readl(zp->pcs + PCIE_PCS_PM_POWER_STATE));
+	dev_dbg(pci->dev, "ltssm after enable: 0x%02x pcs_pm=0x%08x\n",
+		val, readl(zp->pcs + PCIE_PCS_PM_POWER_STATE));
 
 	if (val == S_L0 && zumapro_pcie_two_lane(zp))
 		writel(PCS_PLL_BIAS_ALWAYS_ON, zp->pcs + PCIE_PCS_PLL_BIAS_CTRL);
@@ -1010,7 +1010,7 @@ int zumapro_pcie_poweron(int ch_num, int speed, int width)
 	if (!zp)
 		return -ENODEV;
 
-	dev_info(zp->pci.dev, "poweron requested: Gen%d x%d\n", speed, width);
+	dev_dbg(zp->pci.dev, "poweron requested: Gen%d x%d\n", speed, width);
 
 	mutex_lock(&zp->power_lock);
 	if (!zp->link_requested)
@@ -1060,7 +1060,7 @@ void zumapro_pcie_poweroff(int ch_num)
 	regmap_update_bits(zp->pmu, zp->pmu_offset, PCIE_PHY_CONTROL_MASK, 0);
 
 	zp->link_requested = false;
-	dev_info(zp->pci.dev, "powered off\n");
+	dev_dbg(zp->pci.dev, "powered off\n");
 unlock:
 	mutex_unlock(&zp->power_lock);
 }
@@ -1074,7 +1074,7 @@ int zumapro_pcie_set_msi_ctrl_addr(int ch_num, u64 msi_ctrl_addr)
 		return -ENODEV;
 
 	zp->pci.pp.msi_data = msi_ctrl_addr;
-	dev_info(zp->pci.dev, "MSI target set to %pad\n", &zp->pci.pp.msi_data);
+	dev_dbg(zp->pci.dev, "MSI target set to %pad\n", &zp->pci.pp.msi_data);
 
 	return 0;
 }
