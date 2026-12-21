@@ -141,7 +141,7 @@
 		pktproc_dl_desc_rgn_size = <0xff000>;
 		mif,name = "s5400";
 		mif,interrupt_types = <0x01>;
-		pktproc_dl_use_exclusive_irq = <0x01>;
+		pktproc_dl_use_exclusive_irq = <0x00>;
 		sbi_ap_status_mask = <0x0f>;
 		pktproc_use_36bit_addr = <0x00>;
 		pktproc_dl_info_rgn_offset = <0x00>;
