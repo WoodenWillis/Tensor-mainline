@@ -2,7 +2,7 @@
 
 Mainline Linux kernel bring-up for the **Google Pixel 9 Pro ("caiman")**, built on the **Tensor G4 ("zumapro")** SoC.
 
-This is a hobby port on top of upstream Linux (currently based on **v7.4-rc6**). The goal is a phone that boots a normal Linux userland with display, touch, storage, USB, WiFi and sound, using upstream drivers where they exist and small, upstreamable drivers where they don't. If it goes well, parts of it may be sent upstream.
+This is a hobby port on top of upstream Linux (currently based on **v7.4-rc6**). The goal is a phone that boots a normal Linux userland with display, touch, storage, USB, WiFi, sound and cellular, using upstream drivers where they exist and small, upstreamable drivers where they don't. If it goes well, parts of it may be sent upstream.
 
 ## Hardware status
 
@@ -23,7 +23,8 @@ This is a hobby port on top of upstream Linux (currently based on **v7.4-rc6**).
 | PCIe | 🚄 Working | A new Tensor G4 root complex driver. Runtime suspend and link-down recovery are not done yet |
 | WiFi (BCM4390) | 🛜 Working | Uses Broadcom's out-of-tree `bcmdhd` driver. Supports monitor mode. |
 | Speakers (2x CS35L41) | 🔊 Working | Stereo playback through the AoC audio processor, with Cirrus speaker protection. Works with PipeWire. |
-| Modem, microphones, cameras, Bluetooth, NFC | 🛠️ In Progress | |
+| Modem (Samsung S5400) | 📶 Working | LTE data, SMS and VoLTE calls. No call audio yet, and 5G is off. See [Modem](#modem) |
+| Microphones, cameras, Bluetooth, NFC | 🛠️ In Progress | |
 
 ## Building
 
@@ -91,6 +92,23 @@ Then install `alsa-utils` and PipeWire, and run `systemctl enable --now caiman-a
 
 > **Warning:** The amplifiers start with speaker protection bypassed. Don't turn the speaker switches on by hand or raise the amplifier gains: that can damage the speakers. The service only turns them on once both amplifiers have loaded the protection firmware.
 
+### Modem
+
+The modem is a Samsung S5400 on its own PCIe link. This tree has the PCIe side and the device tree nodes. The rest isn't included here:
+
+- **Kernel modules:** Google's GPL `cpif` driver (`google-modules/radio/samsung/s5400` in the caiman vendor tree), built out of tree with changes for mainline.
+- **Boot and file service:** Google's own `cbd` and `rfsd` from the stock image, running in a chroot. They work on copies of the modem's calibration and identity (NV) data, and the real partitions stay read-only.
+- **Telephony:** the SIT daemon from [omamobile](https://github.com/omamobile/omamobile), with one addition. The modem refuses the IMS connection with status 2253 until the host sends `SET_DEVICE_INFO` (0x0922) with an Android version it knows (12 to 15).
+
+It has been tested on one carrier (Videotron, Canada). Known gaps:
+
+- Calls connect but are silent in both directions.
+- The modem sometimes crashes while registering on the network. A reboot brings it back.
+
+> **Warning:** Emergency calls are untested. Don't rely on this phone for them.
+
+`tools/testing/caiman/` has small test tools for booting the modem and listening to it without Google's daemons. They are for debugging only.
+
 ## Layout
 
 New code :
@@ -110,6 +128,7 @@ New code :
 - Sound service and ALSA profile: `tools/caiman/audio/`
 - Slot switch and reboot to the bootloader from Linux: `tools/caiman/reboot-to/`
 - WiFi (out-of-tree module): `tools/caiman/bcmdhd/`
+- Modem test tools: `tools/testing/caiman/`
 
 Device tree bindings are in `Documentation/devicetree/bindings/`, except for the sound nodes, which don't have any yet.
 
@@ -117,6 +136,7 @@ Device tree bindings are in `Documentation/devicetree/bindings/`, except for the
 
 - The upstream Linux community, and especially the people behind the **Google Tensor GS101 (Pixel 6)** mainline work. A lot of this port builds directly on that.
 - **Tudor Ambarus (Linaro)** for the GS101 ACPM TMU thermal driver this port carries and extends.
+- [**omamobile**](https://github.com/omamobile/omamobile) for the SIT telephony daemon and the method for running the stock modem daemons on mainline.
 - [**0xDA**](https://github.com/oxda) for the [usb-cereal](https://github.com/oxda/usb-cereal) dongle. This project would not exist without it.
 
 ## License
