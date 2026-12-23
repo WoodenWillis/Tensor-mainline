@@ -619,6 +619,9 @@ struct fuse_conn {
 	/** @no_create: Is create not implemented by fs? */
 	unsigned no_create:1;
 
+	/** @no_open_atomic: Is FUSE_OPEN_ATOMIC not implemented by fs? */
+	unsigned no_open_atomic:1;
+
 	/** @no_bmap: Is bmap not implemented by fs? */
 	unsigned no_bmap:1;
 
@@ -765,6 +768,9 @@ struct fuse_conn {
 	/** @is_virtiofs: Is this a virtio-fs connection? */
 	unsigned int is_virtiofs:1;
 
+	/** @no_ioctl: Is ioctl not implemented by fs? */
+	unsigned no_ioctl:1;
+
 	/** @max_stack_depth: Maximum stack depth for passthrough backing files */
 	int max_stack_depth;
 
@@ -802,7 +808,7 @@ struct fuse_conn {
 	/** @vdax_mode: Virtiofs DAX mode */
 	enum fuse_vdax_mode vdax_mode;
 
-	/** @dax: Dax specific conn data, non-NULL if virtiofs DAX is enabled */
+	/** @vdax: Dax specific conn data, non-NULL if virtiofs DAX is enabled */
 	struct fuse_conn_vdax *vdax;
 #endif
 
@@ -1210,7 +1216,6 @@ int fuse_reverse_inval_inode(struct fuse_conn *fc, u64 nodeid,
  *
  * If the child_nodeid is non-zero and:
  *    - matches the inode number for the dentry matching parent/name,
- *    - is not a mount point
  *    - is a file or oan empty directory
  * then the dentry is unhashed (d_delete()).
  */
@@ -1269,6 +1274,8 @@ struct posix_acl *fuse_get_acl(const struct mnt_idmap *idmap,
 			       struct dentry *dentry, int type);
 int fuse_set_acl(const struct mnt_idmap *, struct dentry *dentry,
 		 struct posix_acl *acl, int type);
+
+bool fuse_size_change_allowed(struct inode *inode);
 
 /* readdir.c */
 int fuse_readdir(struct file *file, struct dir_context *ctx);
@@ -1402,6 +1409,16 @@ extern void fuse_sysctl_unregister(void);
 #endif /* CONFIG_SYSCTL */
 
 /* ext_map.c */
+
+/*
+ * S_DAX on a plain fuse connection means a passthrough extent map on a dax
+ * device.  On virtiofs the same flag means per inode virtiofs DAX instead,
+ * which is a completely different mechanism (see FUSE_IS_VDAX()).
+ */
+static inline bool FUSE_IS_EXTMAP_DAX(struct inode *inode)
+{
+	return IS_DAX(inode) && !get_fuse_conn(inode)->is_virtiofs;
+}
 
 void fuse_ext_map_destroy(struct fuse_backing *fb);
 ssize_t fuse_ext_map_write_iter(struct kiocb *iocb, struct iov_iter *from);

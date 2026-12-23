@@ -38,9 +38,9 @@ void _erofs_printk(struct super_block *sb, const char *fmt, ...)
 	va_end(args);
 }
 
-static int erofs_superblock_csum_verify(struct super_block *sb, void *sbdata)
+static int erofs_superblock_csum_verify(struct super_block *sb,
+					struct erofs_super_block *dsb)
 {
-	struct erofs_super_block *dsb = sbdata + EROFS_SUPER_OFFSET;
 	u32 len = 1 << EROFS_SB(sb)->blkszbits, crc;
 
 	if (len > EROFS_SUPER_OFFSET)
@@ -109,8 +109,8 @@ void *erofs_read_metadata(struct super_block *sb, struct erofs_buf *buf,
 	*lengthp = len;
 
 	for (i = 0; i < len; i += cnt) {
-		cnt = min_t(int, sb->s_blocksize - erofs_blkoff(sb, *offset),
-			    len - i);
+		cnt = min_t(int, len - i, sb->s_blocksize -
+				erofs_blkoff(sb, buf->off + *offset));
 		ptr = erofs_bread(buf, *offset, true);
 		if (IS_ERR(ptr)) {
 			kfree(buffer);
@@ -137,53 +137,45 @@ static int erofs_init_device(struct erofs_buf *buf, struct super_block *sb,
 			     struct erofs_device_info *dif, erofs_off_t *pos)
 {
 	struct erofs_sb_info *sbi = EROFS_SB(sb);
+	struct file *file = dif->file;
 	struct erofs_deviceslot *dis;
-	struct file *file;
 	bool _48bit;
 
 	dis = erofs_read_metabuf(buf, sb, *pos, false);
 	if (IS_ERR(dis))
 		return PTR_ERR(dis);
 
-	if (!sbi->devs->flatdev && !dif->path) {
-		if (!dis->tag[0]) {
-			erofs_err(sb, "empty device tag @ pos %llu", *pos);
-			return -EINVAL;
-		}
-		dif->path = kmemdup_nul(dis->tag, sizeof(dis->tag), GFP_KERNEL);
-		if (!dif->path)
-			return -ENOMEM;
-	}
-
 	if (!sbi->devs->flatdev) {
-		file = erofs_is_fileio_mode(sbi) ?
-				filp_open(dif->path, O_RDONLY | O_LARGEFILE, 0) :
-				fs_bdev_file_open_by_path(dif->path,
-						BLK_OPEN_READ, sb->s_type, sb);
-		if (IS_ERR(file)) {
-			if (file == ERR_PTR(-ENOTBLK))
-				return -EINVAL;
-			return PTR_ERR(file);
-		}
-
 		if (!erofs_is_fileio_mode(sbi)) {
-			dif->dax_dev = fs_dax_get_by_bdev(file_bdev(file),
+			struct block_device *bdev;
+
+			if (!S_ISBLK(file_inode(file)->i_mode))
+				return -EINVAL;
+			bdev = file_bdev(file);
+			file = fs_bdev_file_open_by_dev(bdev->bd_dev,
+						BLK_OPEN_READ, sb->s_type, sb);
+			if (IS_ERR(file))
+				return PTR_ERR(file);
+			if (file_bdev(file) != bdev) {
+				fs_bdev_file_release(file, sb);
+				return -ENXIO;
+			}
+			fput(dif->file);
+			dif->file = file;
+			dif->dax_dev = fs_dax_get_by_bdev(bdev,
 					&dif->dax_part_off, NULL, NULL);
-		} else if (!S_ISREG(file_inode(file)->i_mode)) {
-			fput(file);
+		} else if (file_check_backing(file, FMODE_READ, 0)) {
 			return -EINVAL;
 		} else if (erofs_is_stacked_file(file)) {
-			erofs_err(sb, "%s: file-backed devices cannot be on stacked fses",
-				  dif->path);
-			fput(file);
+			erofs_err(sb, "%pD: file-backed devices cannot be on stacked fses",
+				  file);
 			return -EINVAL;
 		}
 		if (!dif->dax_dev && test_opt(&sbi->opt, DAX_ALWAYS)) {
-			erofs_info(sb, "DAX unsupported by %s. Turning off DAX.",
-				   dif->path);
+			erofs_info(sb, "DAX unsupported by %pD. Turning off DAX.",
+				   file);
 			clear_opt(&sbi->opt, DAX_ALWAYS);
 		}
-		dif->file = file;
 	}
 
 	_48bit = erofs_sb_has_48bit(sbi);
@@ -268,16 +260,14 @@ static int erofs_read_superblock(struct super_block *sb)
 	struct erofs_sb_info *sbi = EROFS_SB(sb);
 	struct erofs_buf buf = __EROFS_BUF_INITIALIZER;
 	struct erofs_super_block *dsb;
-	void *data;
 	int ret;
 
-	data = erofs_read_metabuf(&buf, sb, 0, false);
-	if (IS_ERR(data)) {
-		erofs_err(sb, "cannot read erofs superblock");
-		return PTR_ERR(data);
+	dsb = erofs_read_metabuf(&buf, sb, EROFS_SUPER_OFFSET, false);
+	if (IS_ERR(dsb)) {
+		erofs_err(sb, "cannot read erofs superblock: %pe", dsb);
+		return PTR_ERR(dsb);
 	}
 
-	dsb = (struct erofs_super_block *)(data + EROFS_SUPER_OFFSET);
 	ret = -EINVAL;
 	if (le32_to_cpu(dsb->magic) != EROFS_SUPER_MAGIC_V1) {
 		erofs_err(sb, "cannot find valid erofs superblock");
@@ -289,6 +279,11 @@ static int erofs_read_superblock(struct super_block *sb)
 		erofs_err(sb, "blkszbits %u isn't supported", sbi->blkszbits);
 		goto out;
 	}
+	if (sbi->dif0.fsoff & ((1UL << sbi->blkszbits) - 1)) {
+		erofs_err(sb, "fsoffset %llu is not aligned to block size %lu",
+			  sbi->dif0.fsoff, 1UL << sbi->blkszbits);
+		goto out;
+	}
 	if (dsb->dirblkbits) {
 		erofs_err(sb, "dirblkbits %u isn't supported", dsb->dirblkbits);
 		goto out;
@@ -296,7 +291,7 @@ static int erofs_read_superblock(struct super_block *sb)
 
 	sbi->feature_compat = le32_to_cpu(dsb->feature_compat);
 	if (erofs_sb_has_sb_chksum(sbi)) {
-		ret = erofs_superblock_csum_verify(sb, data);
+		ret = erofs_superblock_csum_verify(sb, dsb);
 		if (ret)
 			goto out;
 	}
@@ -425,7 +420,7 @@ static const struct fs_parameter_spec erofs_fs_parameters[] = {
 		     erofs_param_cache_strategy),
 	fsparam_flag("dax",			Opt_dax),
 	fsparam_enum("dax",			Opt_dax_enum, erofs_dax_param_enums),
-	fsparam_string("device",		Opt_device),
+	fsparam_file_or_string("device",	Opt_device),
 	fsparam_string("domain_id",		Opt_domain_id),
 	fsparam_flag_no("directio",		Opt_directio),
 	fsparam_u64("fsoffset",			Opt_fsoffset),
@@ -496,6 +491,7 @@ static int erofs_fc_parse_param(struct fs_context *fc,
 	struct erofs_sb_info *sbi = fc->s_fs_info;
 	struct fs_parse_result result;
 	struct erofs_device_info *dif;
+	struct file *file __free(fput) = NULL;
 	int opt, ret;
 
 	opt = fs_parse(fc, erofs_fs_parameters, param, &result);
@@ -534,22 +530,28 @@ static int erofs_fc_parse_param(struct fs_context *fc,
 			return -EINVAL;
 		break;
 	case Opt_device:
+		if (fc->purpose == FS_CONTEXT_FOR_RECONFIGURE)
+			break;
+		if (param->type == fs_value_is_file) {
+			if (!(param->file->f_mode & FMODE_READ))
+				return -EBADF;
+			file = no_free_ptr(param->file);
+		} else {
+			file = filp_open(param->string, O_RDONLY | O_LARGEFILE, 0);
+		}
+		if (IS_ERR(file))
+			return PTR_ERR(file);
 		dif = kzalloc_obj(*dif);
 		if (!dif)
 			return -ENOMEM;
-		dif->path = kstrdup(param->string, GFP_KERNEL);
-		if (!dif->path) {
-			kfree(dif);
-			return -ENOMEM;
-		}
 		down_write(&sbi->devs->rwsem);
 		ret = idr_alloc(&sbi->devs->tree, dif, 0, 0, GFP_KERNEL);
 		up_write(&sbi->devs->rwsem);
 		if (ret < 0) {
-			kfree(dif->path);
 			kfree(dif);
 			return ret;
 		}
+		dif->file = no_free_ptr(file);
 		++sbi->devs->extra_devices;
 		break;
 	case Opt_domain_id:
@@ -569,6 +571,9 @@ static int erofs_fc_parse_param(struct fs_context *fc,
 			clear_opt(&sbi->opt, DIRECT_IO);
 		break;
 	case Opt_fsoffset:
+		if (result.uint_64 & (SECTOR_SIZE - 1))
+			return invalfc(fc, "fsoffset %llu is not " __stringify(SECTOR_SIZE) "-byte aligned",
+				       result.uint_64);
 		sbi->dif0.fsoff = result.uint_64;
 		break;
 	case Opt_inode_share:
@@ -671,6 +676,19 @@ int erofs_setup_managed_cache(struct super_block *sb)
 	return 0;
 }
 
+static struct inode *erofs_iget_internal(struct super_block *sb, erofs_nid_t nid)
+{
+	struct inode *inode = erofs_iget(sb, nid);
+
+	if (!IS_ERR_OR_NULL(inode) && !S_ISREG(inode->i_mode)) {
+		erofs_err(sb, "invalid internal inode mode %o @ nid %llu",
+			  inode->i_mode, nid);
+		iput(inode);
+		return ERR_PTR(-EFSCORRUPTED);
+	}
+	return inode;
+}
+
 static int erofs_fc_fill_super(struct super_block *sb, struct fs_context *fc)
 {
 	struct inode *inode;
@@ -758,9 +776,6 @@ static int erofs_fc_fill_super(struct super_block *sb, struct fs_context *fc)
 			return -EINVAL;
 		}
 	}
-	if (sbi->dif0.fsoff & (sb->s_blocksize - 1))
-		return invalfc(fc, "fsoffset %llu is not aligned to block size %lu",
-			       sbi->dif0.fsoff, sb->s_blocksize);
 
 	if (test_opt(&sbi->opt, DAX_ALWAYS) && sbi->blkszbits != PAGE_SHIFT) {
 		erofs_info(sb, "unsupported blocksize for DAX");
@@ -787,13 +802,13 @@ static int erofs_fc_fill_super(struct super_block *sb, struct fs_context *fc)
 		return err;
 
 	if (erofs_sb_has_fragments(sbi) && sbi->packed_nid) {
-		inode = erofs_iget(sb, sbi->packed_nid);
+		inode = erofs_iget_internal(sb, sbi->packed_nid);
 		if (IS_ERR(inode))
 			return PTR_ERR(inode);
 		sbi->packed_inode = inode;
 	}
 	if (erofs_sb_has_metabox(sbi)) {
-		inode = erofs_iget(sb, sbi->metabox_nid);
+		inode = erofs_iget_internal(sb, sbi->metabox_nid);
 		if (IS_ERR(inode))
 			return PTR_ERR(inode);
 		sbi->metabox_inode = inode;
@@ -852,6 +867,9 @@ static int erofs_file_get_tree(struct fs_context *fc)
 {
 	struct erofs_sb_info *sbi = fc->s_fs_info;
 
+	if (file_check_backing(sbi->dif0.file, FMODE_READ, 0))
+		return invalfc(fc, "source can't be used as a backing file");
+
 	if (!test_opt(&sbi->opt, SUPERBLOCK_SHARE))
 		return get_tree_nodev(fc, erofs_fc_fill_super);
 
@@ -906,6 +924,11 @@ static int erofs_fc_reconfigure(struct fs_context *fc)
 	if (test_opt(&sbi->opt, SUPERBLOCK_SHARE))
 		return -EBUSY;
 
+	/* Enabling inode sharing by remount is not supported.  */
+	if (test_opt(&new_sbi->opt, INODE_SHARE) &&
+	    !test_opt(&sbi->opt, INODE_SHARE))
+		return -EBUSY;
+
 	if (new_sbi->domain_id)
 		erofs_info(sb, "ignoring reconfiguration for domain_id.");
 
@@ -924,15 +947,17 @@ static int erofs_release_device_info(int id, void *ptr, void *data)
 {
 	struct super_block *sb = data;
 	struct erofs_device_info *dif = ptr;
+	struct file *file = dif->file;
 
 	fs_put_dax(dif->dax_dev, NULL);
-	if (dif->file) {
-		if (S_ISBLK(file_inode(dif->file)->i_mode))
-			fs_bdev_file_release(dif->file, sb);
+	if (file) {
+		/* Claimed files use the block-device inode directly. */
+		if (S_ISBLK(file_inode(file)->i_mode) &&
+		    file_inode(file) == file->f_mapping->host)
+			fs_bdev_file_release(file, sb);
 		else
-			fput(dif->file);
+			fput(file);
 	}
-	kfree(dif->path);
 	kfree(dif);
 	return 0;
 }
@@ -961,11 +986,7 @@ static void erofs_fc_free(struct fs_context *fc)
 {
 	struct erofs_sb_info *sbi = fc->s_fs_info;
 
-	/*
-	 * Freed here only if an error occurs before the sb is set up; at that
-	 * point no block-backed device has been claimed (that happens in
-	 * fill_super), so the NULL sb never reaches fs_bdev_file_release().
-	 */
+	/* Devices owned by the mount context have no superblock registration. */
 	if (sbi)
 		erofs_sb_free(sbi, NULL);
 }
@@ -994,7 +1015,10 @@ static int erofs_init_fs_context(struct fs_context *fc)
 
 	idr_init(&sbi->devs->tree);
 	init_rwsem(&sbi->devs->rwsem);
-	erofs_default_options(sbi);
+	if (fc->purpose == FS_CONTEXT_FOR_RECONFIGURE)
+		sbi->opt = EROFS_SB(fc->root->d_sb)->opt;
+	else
+		erofs_default_options(sbi);
 	fc->ops = &erofs_context_ops;
 	return 0;
 }
@@ -1106,6 +1130,10 @@ static int __init erofs_module_init(void)
 	if (err)
 		goto ishare_err;
 
+	err = erofs_init_fileio();
+	if (err)
+		goto fileio_err;
+
 	err = register_filesystem(&erofs_fs_type);
 	if (err)
 		goto fs_err;
@@ -1113,6 +1141,8 @@ static int __init erofs_module_init(void)
 	return 0;
 
 fs_err:
+	erofs_exit_fileio();
+fileio_err:
 	erofs_exit_ishare();
 ishare_err:
 	erofs_exit_sysfs();
@@ -1128,6 +1158,7 @@ shrinker_err:
 static void __exit erofs_module_exit(void)
 {
 	unregister_filesystem(&erofs_fs_type);
+	erofs_exit_fileio();
 	erofs_exit_ishare();
 
 	/* ensure all delayed rcu free inodes & pclusters are flushed */
@@ -1207,6 +1238,6 @@ const struct super_operations erofs_sops = {
 module_init(erofs_module_init);
 module_exit(erofs_module_exit);
 
-MODULE_DESCRIPTION("Enhanced ROM File System");
-MODULE_AUTHOR("Gao Xiang, Chao Yu, Miao Xie, CONSUMER BG, HUAWEI Inc.");
+MODULE_DESCRIPTION("Enhanced Read-Only File System");
+MODULE_AUTHOR("EROFS Development Team");
 MODULE_LICENSE("GPL");

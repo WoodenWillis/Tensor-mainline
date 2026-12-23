@@ -266,7 +266,7 @@ static int fuse_open(struct inode *inode, struct file *file)
 		return -EIO;
 
 	/* No truncate for DAX yet */
-	if ((file->f_flags & O_TRUNC) && IS_DAX(inode) && !FUSE_IS_VDAX(inode))
+	if ((file->f_flags & O_TRUNC) && FUSE_IS_EXTMAP_DAX(inode))
 		return -EINVAL;
 
 	err = generic_file_open(inode, file);
@@ -555,7 +555,7 @@ static int fuse_fsync(struct file *file, loff_t start, loff_t end,
 	if (fuse_is_bad(inode))
 		return -EIO;
 
-	if (IS_DAX(inode) && !fuse_inode_vdax(inode)) {
+	if (FUSE_IS_EXTMAP_DAX(inode)) {
 		/*
 		 * Note: the DAX fault path calls this via dax_finish_sync_fault()
 		 * and taking inode lock in that context is prohibited.
@@ -947,6 +947,21 @@ struct fuse_fill_read_data {
 	unsigned int nr_bytes;
 };
 
+/*
+ * This function checks whether the index is within the async part of the
+ * readahead window:
+ *
+ * |<---------- ra->size ---------->|
+ * ^             |<-- async_size -->|
+ * |
+ * ra->start
+ */
+static bool fuse_ra_is_async(const struct file_ra_state *ra, pgoff_t index)
+{
+	return ra->async_size && index < ra->start + ra->size &&
+		index >= ra->start + ra->size - ra->async_size;
+}
+
 /* forward declarations */
 static bool fuse_folios_need_send(struct fuse_conn *fc, loff_t pos,
 				  unsigned len, struct fuse_args_pages *ap,
@@ -975,7 +990,7 @@ static int fuse_handle_readahead(struct folio *folio,
 	}
 	if (!ia) {
 		if (fuse_chan_num_background(fc->chan) >= fc->congestion_threshold &&
-		    rac->ra->async_size >= readahead_count(rac))
+		    fuse_ra_is_async(rac->ra, readahead_index(rac)))
 			/*
 			 * Congested and only async pages left, so skip the
 			 * rest.
@@ -1825,14 +1840,15 @@ static ssize_t __fuse_direct_read(struct fuse_io_priv *io,
 	return res;
 }
 
-static ssize_t fuse_direct_IO(struct kiocb *iocb, struct iov_iter *iter);
+static ssize_t __fuse_direct_IO(struct kiocb *iocb, struct iov_iter *iter,
+				bool exclusive);
 
 static ssize_t fuse_direct_read_iter(struct kiocb *iocb, struct iov_iter *to)
 {
 	ssize_t res;
 
 	if (!is_sync_kiocb(iocb)) {
-		res = fuse_direct_IO(iocb, to);
+		res = __fuse_direct_IO(iocb, to, true);
 	} else {
 		struct fuse_io_priv io = FUSE_IO_PRIV_SYNC(iocb);
 
@@ -1856,7 +1872,7 @@ static ssize_t fuse_direct_write_iter(struct kiocb *iocb, struct iov_iter *from)
 
 		task_io_account_write(res);
 		if (!is_sync_kiocb(iocb)) {
-			res = fuse_direct_IO(iocb, from);
+			res = __fuse_direct_IO(iocb, from, exclusive);
 		} else {
 			struct fuse_io_priv io = FUSE_IO_PRIV_SYNC(iocb);
 
@@ -2063,6 +2079,16 @@ static void fuse_writepage_end(struct fuse_args *args, int error)
 	struct inode *inode = wpa->inode;
 	struct fuse_inode *fi = get_fuse_inode(inode);
 	struct fuse_conn *fc = get_fuse_conn(inode);
+
+	/*
+	 * A short write cannot be reported to the caller here: the write(2)
+	 * that dirtied these folios has already returned and nothing will
+	 * resend the tail.  Record the error on the mapping instead, so that
+	 * fsync(2) reports the loss.  Compare against the size actually sent,
+	 * which fuse_send_writepage() may have cropped to i_size.
+	 */
+	if (!error && wpa->ia.write.out.size != wpa->ia.write.in.size)
+		error = -EIO;
 
 	mapping_set_error(inode->i_mapping, error);
 	/*
@@ -2428,6 +2454,9 @@ static vm_fault_t fuse_page_mkwrite(struct vm_fault *vmf)
 	struct folio *folio = page_folio(vmf->page);
 	struct inode *inode = file_inode(vmf->vma->vm_file);
 
+	if (fuse_is_bad(inode))
+		return VM_FAULT_SIGBUS;
+
 	file_update_time(vmf->vma->vm_file);
 	folio_lock(folio);
 	if (folio->mapping != inode->i_mapping) {
@@ -2774,8 +2803,13 @@ static inline loff_t fuse_round_up(struct fuse_conn *fc, loff_t off)
 	return round_up(off, fc->max_pages << PAGE_SHIFT);
 }
 
+/*
+ * @exclusive tells whether the inode lock is held exclusively.  Only then is
+ * it allowed to truncate the file in the error path below.  It is only looked
+ * at for writes, so read callers may pass anything.
+ */
 static ssize_t
-fuse_direct_IO(struct kiocb *iocb, struct iov_iter *iter)
+__fuse_direct_IO(struct kiocb *iocb, struct iov_iter *iter, bool exclusive)
 {
 	DECLARE_COMPLETION_ONSTACK(wait);
 	ssize_t ret = 0;
@@ -2869,12 +2903,29 @@ fuse_direct_IO(struct kiocb *iocb, struct iov_iter *iter)
 
 	if (iov_iter_rw(iter) == WRITE) {
 		fuse_write_update_attr(inode, pos, ret);
-		/* For extending writes we already hold exclusive lock */
-		if (ret < 0 && offset + count > i_size)
+		/*
+		 * Rolling back a failed extending write needs the exclusive
+		 * inode lock.  The i_size read above may have raced with a
+		 * concurrent shrink by the server, in which case this is not
+		 * an extending write after all and there's nothing to roll
+		 * back; the attributes were invalidated above anyway.
+		 */
+		if (exclusive && ret < 0 && offset + count > i_size)
 			fuse_do_truncate(file);
 	}
 
 	return ret;
+}
+
+/*
+ * Writes only get here through generic_file_direct_write(), which is always
+ * invoked with the inode lock held exclusively.  Reads also get here from
+ * generic_file_read_iter() without any inode lock, but @exclusive is not
+ * looked at in that case.
+ */
+static ssize_t fuse_direct_IO(struct kiocb *iocb, struct iov_iter *iter)
+{
+	return __fuse_direct_IO(iocb, iter, true);
 }
 
 static int fuse_writeback_range(struct inode *inode, loff_t start, loff_t end)
@@ -2914,7 +2965,7 @@ static long fuse_file_fallocate(struct file *file, int mode, loff_t offset,
 		return -EOPNOTSUPP;
 
 	/* No size extend/hole punch for DAX yet */
-	if (IS_DAX(inode) && !FUSE_IS_VDAX(inode))
+	if (FUSE_IS_EXTMAP_DAX(inode))
 		return -EOPNOTSUPP;
 
 	inode_lock(inode);
@@ -3019,13 +3070,23 @@ static ssize_t __fuse_copy_file_range(struct file *file_in, loff_t pos_in,
 	/* mark unstable when write-back is not used, and file_out gets
 	 * extended */
 	bool is_unstable = (!fc->writeback_cache) &&
-			   ((pos_out + len) > inode_out->i_size);
+			   ((pos_out + len) > i_size_read(inode_out));
 
 	if (fc->no_copy_file_range)
 		return -EOPNOTSUPP;
 
 	if (file_inode(file_in)->i_sb != file_inode(file_out)->i_sb)
 		return -EXDEV;
+
+	/*
+	 * A server side copy cannot be done on a dax inode yet: the
+	 * destination's dax entries would have to be dropped, which needs
+	 * dax_break_layout() under the invalidate lock.  Return EOPNOTSUPP so
+	 * that fuse_copy_file_range() falls back to a splice copy, which goes
+	 * through the extent map.
+	 */
+	if (FUSE_IS_EXTMAP_DAX(inode_out))
+		return -EOPNOTSUPP;
 
 	inode_lock(inode_in);
 	err = fuse_writeback_range(inode_in, pos_in, pos_in + len - 1);

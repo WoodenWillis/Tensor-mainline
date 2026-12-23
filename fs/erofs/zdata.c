@@ -6,6 +6,7 @@
  */
 #include "compress.h"
 #include <linux/psi.h>
+#include <linux/mm_inline.h>
 #include <linux/cpuhotplug.h>
 #include <trace/events/erofs.h>
 
@@ -416,13 +417,13 @@ static int z_erofs_init_pcpu_workers(struct super_block *sb)
 
 	err = erofs_init_percpu_workers();
 	if (err) {
-		erofs_err(sb, "per-cpu workers: failed to allocate.");
+		erofs_err(sb, "per-cpu workers: failed to allocate: %d", err);
 		goto err_init_percpu_workers;
 	}
 
 	err = erofs_cpu_hotplug_init();
 	if (err < 0) {
-		erofs_err(sb, "per-cpu workers: failed CPU hotplug init.");
+		erofs_err(sb, "per-cpu workers: failed CPU hotplug init: %d", err);
 		goto err_cpuhp_init;
 	}
 	erofs_info(sb, "initialized per-cpu workers successfully.");
@@ -512,6 +513,7 @@ struct z_erofs_frontend {
 	struct page *candidate_bvpage;
 	struct z_erofs_pcluster *pcl, *head;
 	enum z_erofs_pclustermode mode;
+	bool dropbehind;
 
 	erofs_off_t headoffset;
 
@@ -1713,7 +1715,7 @@ drain_io:
 				DBG_BUGON(bvec.bv_len < sb->s_blocksize);
 			}
 
-			if (unlikely(PageWorkingset(bvec.bv_page)) &&
+			if (unlikely(folio_test_workingset(page_folio(bvec.bv_page))) &&
 			    !memstall) {
 				psi_memstall_enter(&pflags);
 				memstall = 1;
@@ -1807,6 +1809,10 @@ static void z_erofs_pcluster_readmore(struct z_erofs_frontend *f,
 	erofs_off_t cur, end, headoffset = f->headoffset;
 	int err;
 
+	/* Avoid repopulating a prefix that dropbehind has already evicted. */
+	if (f->dropbehind && !backmost)
+		return;
+
 	if (backmost) {
 		if (rac)
 			end = headoffset + readahead_length(rac) - 1;
@@ -1836,7 +1842,8 @@ static void z_erofs_pcluster_readmore(struct z_erofs_frontend *f,
 		pgoff_t index = cur >> PAGE_SHIFT;
 		struct folio *folio;
 
-		folio = erofs_grab_folio_nowait(f->sharedinode->i_mapping, index);
+		folio = erofs_grab_folio_nowait(f->sharedinode->i_mapping, index,
+						f->dropbehind);
 		if (!IS_ERR_OR_NULL(folio)) {
 			if (folio_test_uptodate(folio))
 				folio_unlock(folio);
@@ -1860,6 +1867,7 @@ static int z_erofs_read_folio(struct file *file, struct folio *folio)
 	int err;
 
 	trace_erofs_read_folio(realinode, folio, false);
+	f.dropbehind = folio_test_dropbehind(folio);
 	z_erofs_pcluster_readmore(&f, NULL, true);
 	err = z_erofs_scan_folio(&f, folio, false);
 	z_erofs_pcluster_readmore(&f, NULL, false);
@@ -1890,14 +1898,15 @@ static void z_erofs_readahead(struct readahead_control *rac)
 	int err;
 
 	trace_erofs_readahead(realinode, readahead_index(rac), nrpages, false);
+	f.dropbehind = rac->dropbehind;
 	z_erofs_pcluster_readmore(&f, rac, true);
 
 	/* traverse from last to first for best metadata I/O performance */
 	while ((folio = readahead_folio_last(rac))) {
 		err = z_erofs_scan_folio(&f, folio, true);
 		if (err && err != -EINTR)
-			erofs_err(realinode->i_sb, "readahead error at folio %lu @ nid %llu",
-				  folio->index, EROFS_I(realinode)->nid);
+			erofs_err(realinode->i_sb, "readahead error at folio %lu @ nid %llu: %d",
+				  folio->index, EROFS_I(realinode)->nid, err);
 	}
 	z_erofs_pcluster_readmore(&f, rac, false);
 	z_erofs_pcluster_end(&f);
